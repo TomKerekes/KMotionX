@@ -1,0 +1,98 @@
+# The Dynomotion Cut Simulator's Debian packages (KMotionX/linuxcnc/simcut/packaging): built for
+# Debian 12 and 13, on amd64 and arm64, each in a container of that release, installed there and
+# its engine loaded.
+#
+# Runs only when asked for: by hand (Actions > Cut Simulator package > Run workflow; the packages
+# are then the run's artifacts), or by a tag cut-simulator-v<version>, which also makes a GitHub
+# Release with the four packages:
+#
+#     git tag cut-simulator-v0.1.0 && git push origin cut-simulator-v0.1.0
+#
+# <version> is the one of packaging/changelog without its Debian revision (0.1.0-1 -> 0.1.0).
+name: Cut Simulator package
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ['cut-simulator-v*']
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Debian ${{ matrix.debian }} on ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        debian: [bookworm, trixie]
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]     # amd64, arm64
+    runs-on: ${{ matrix.runner }}
+    container: debian:${{ matrix.debian }}
+    steps:
+      - name: What the build needs
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends ca-certificates git g++ make \
+              python3-dev python3-pybind11 python3-numpy dpkg-dev lintian
+
+      # the engine, the tool images and this folder are all it takes of the repository
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            KMotionX/linuxcnc/simcut
+            PC VC Examples/KMotionCNC
+            KMotion/Data/ToolImages
+
+      - name: The tag is the changelog's version
+        if: startsWith(github.ref, 'refs/tags/')
+        run: |
+          v=$(dpkg-parsechangelog -l KMotionX/linuxcnc/simcut/packaging/changelog -S Version)
+          [ "cut-simulator-v${v%-*}" = "$GITHUB_REF_NAME" ] || {
+              echo "the tag is $GITHUB_REF_NAME, packaging/changelog has $v" >&2; exit 1; }
+
+      - name: Build
+        run: sh KMotionX/linuxcnc/simcut/packaging/build-deb.sh
+
+      - name: Install it and load the engine
+        run: |
+          apt-get install -y --no-install-recommends ./KMotionX/linuxcnc/simcut/dist/*.deb
+          python3 -c "import sys; sys.path.insert(0, '/usr/lib/dynomotion-cut-simulator'); import kmotion_simcut; print(kmotion_simcut.__file__)"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: deb-${{ matrix.debian }}-${{ matrix.runner }}
+          path: KMotionX/linuxcnc/simcut/dist/*.deb
+          if-no-files-found: error
+
+  release:
+    name: Release
+    if: startsWith(github.ref, 'refs/tags/cut-simulator-v')
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: debs
+          merge-multiple: true
+      - name: The release with its packages
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=${GITHUB_REF_NAME#cut-simulator-v}
+          cat > notes.md <<NOTES
+          Material removal in LinuxCNC's G-code preview (AXIS and gmoccapy), for LinuxCNC 2.10 of
+          August 2026 or later. No Dynomotion hardware is needed.
+
+          Take the package of your Debian release and CPU (\`deb12\`: Debian 12, \`deb13\`: Debian 13;
+          \`amd64\`: PC, \`arm64\`: 64 bit ARM such as a Raspberry Pi 4 or 5, not yet tried there) and install
+          it with
+          \`sudo apt install ./dynomotion-cut-simulator_...deb\`.
+
+          How to turn it on and what it does:
+          [README](https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_REF_NAME/KMotionX/linuxcnc/simcut/packaging/README.md)
+          NOTES
+          gh release create "$GITHUB_REF_NAME" debs/*.deb --repo "$GITHUB_REPOSITORY" \
+              --title "Dynomotion Cut Simulator $version for LinuxCNC" --notes-file notes.md
