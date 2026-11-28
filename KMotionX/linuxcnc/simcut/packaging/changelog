@@ -1,0 +1,6 @@
+dynomotion-cut-simulator (0.1.0-1) unstable; urgency=medium
+
+  * First package: the Stock of KMotionX/linuxcnc/simcut on its own, for
+    LinuxCNC 2.10 with AXIS or gmoccapy and any motion controller.
+
+ -- Dynomotion <support@dynomotion.com>  Fri, 27 Nov 2026 20:27:37 -0800

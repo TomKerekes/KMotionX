@@ -91,10 +91,20 @@ axis_stock.subprocess.Popen = popen
 started = [started[0][0]] if started else []
 check(len(started) == 1 and started[0][1].endswith("tool_dialog.py") and started[0][2:] == ["--images", images, "--tool", "2", "--table", table],
       "Create tool starts the dialog's own process for the tool: %r" % (started and started[0][2:]))
+tkpart.settings.metric = True                                        # a metric machine: the dialog is to ask in mm
+started = []
+axis_stock.subprocess.Popen = lambda args, **kw: started.append(args)
+root.tk.call(menu, "invoke", "4")
+axis_stock.subprocess.Popen = popen
+check(len(started) >= 1 and started[0][2:] == ["--images", images, "--tool", "2", "--table", table, "--mm"],
+      "... with --mm on a metric machine: %r" % (started and started[0][2:]))
+tkpart.settings.metric = False
 root.destroy()
 open(table, "w").write("T1 P1 Z0.511 D0.125 ;1/8 end mill [EndMill-z 1in .125.wrl]\nT2 P2 D0.0625 ;1/16 end mill [EndMill D0.5 L1.5.wrl]\n")
 check(tool_dialog.table_tool_defaults(table, 2) == (0, {"D": "0.5", "L": "1.5"}), "the stand-alone dialog starts from the tool's image in the file: %r" % (tool_dialog.table_tool_defaults(table, 2),))
 check(tool_dialog.table_tool_defaults(table, 1) == (None, {"D": "0.125"}), "or from the table's diameter: %r" % (tool_dialog.table_tool_defaults(table, 1),))
+check(tool_dialog.table_tool_defaults(table, 2, True) == (0, {"D": "12.7", "L": "38.1"}),
+      "for a metric machine an image named in inches gives its sizes in mm: %r" % (tool_dialog.table_tool_defaults(table, 2, True),))
 open(table, "w").write("T1 P1 Z0.511 D0.125 ;1/8 end mill [EndMill-z 1in .125.wrl]\nT2 P2 D0.0625 ;1/16 end mill\n")
 
 # gmoccapy stand-ins
@@ -188,6 +198,29 @@ check(gmoccapy_stock.tool_defaults(app, part, 2) == (2, {"D": nt(0.5), "A": nt(6
 gmoccapy_stock.set_tool_image(app, part, 2, "")
 row[12] = "0.201"
 check(gmoccapy_stock.tool_defaults(app, part, 2) == (None, {"D": nt(0.201)}), "a tool without an image: the table's diameter")
+
+# a metric machine: the dialog asks in mm, the image holds inches (as every tool image), its name says mm
+check(gmoccapy_stock.image_defaults("EndMill D6 L40 mm.wrl", True) == (0, {"D": "6", "L": "40"})
+      and gmoccapy_stock.image_defaults("EndMill D6.35 L38.1 mm.wrl") == (0, {"D": "0.25", "L": "1.5"})
+      and gmoccapy_stock.image_defaults("V D0.5 A60 T0 L2.wrl", True) == (2, {"D": "12.7", "A": "60", "T": "0", "L": "50.8"}),
+      "a name's sizes come in the dialog's unit whichever the name has, the angle as it is")
+dlg = gmoccapy_stock.CreateToolDialog(None, images, tool=2, metric=True)
+check(dlg.file_entry.get_text() == "EndMill D6 L40 mm", "the metric dialog starts with mm sizes and a name that says so: %r" % dlg.file_entry.get_text())
+path = dlg.create()
+h, r, open_ = sim.read_tool_image(path)
+check(path.endswith("EndMill D6 L40 mm.wrl") and abs(max(r) - 3 / 25.4) < 1e-6 and abs(h[-1] - 40 / 25.4) < 1e-5,
+      "its image is in inches: radius %.4f, length %.4f for 6 by 40 mm" % (max(r), h[-1]))
+dlg.combo.set_active(2); dlg.entries[0].set_text("12.7"); dlg.entries[1].set_text("90")
+path = dlg.create()
+h, r, open_ = sim.read_tool_image(path)
+check(path.endswith("V D12.7 A90 T0 L50 mm.wrl") and abs(max(r) - 0.25) < 1e-6 and abs(h[1] - 0.25) < 1e-4,
+      "a V bit's angle stays degrees: 12.7 mm at 90 degrees reaches its radius of 0.25 inch at height %.4f" % h[1])
+dlg.destroy()
+part.settings = type("S", (), {"metric": True})()
+gmoccapy_stock.set_tool_image(app, part, 2, os.path.join(images, "EndMill D6 L40 mm.wrl"))
+check(gmoccapy_stock.tool_defaults(app, part, 2) == (0, {"D": "6", "L": "40"}), "on a metric machine the selected tool's image gives the dialog its sizes in mm")
+gmoccapy_stock.set_tool_image(app, part, 2, "")
+del part.settings
 
 # the tool drawn from its image: the mesh of revolution
 import math, numpy as np

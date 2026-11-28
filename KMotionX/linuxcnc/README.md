@@ -414,6 +414,9 @@ installation from scratch, with its scripts.
   KMotionCNC's Cut Simulator engine (`PC VC Examples/KMotionCNC/SimCut.cpp`, the same file as
   on Windows, MIT licence) through a pybind11 module and a part added to the preview's scene
   from the GUI's `[DISPLAY] USER_COMMAND_FILE`; no patch to LinuxCNC. `simcut/README.md`.
+  It needs nothing of KMotion at run time: `simcut/packaging/build-deb.sh` makes it a Debian
+  package of its own, the *Dynomotion Cut Simulator*, for any LinuxCNC 2.10 machine with AXIS
+  or gmoccapy (`simcut/packaging/README.md` is its user's guide).
 
 ## Migrating a KMotionCNC setup
 

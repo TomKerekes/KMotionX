@@ -1,0 +1,23 @@
+Package: dynomotion-cut-simulator
+Version: @VERSION@
+Architecture: @ARCH@
+Maintainer: @MAINTAINER@
+Installed-Size: @SIZE@
+Depends: @PYTHON@, python3-numpy, python3-opengl, python3-gi, gir1.2-gtk-3.0, @SHLIBS@
+Enhances: linuxcnc-uspace
+Section: misc
+Priority: optional
+Homepage: https://github.com/TomKerekes/KMotionX
+Description: material removal simulation in the LinuxCNC preview
+ The Dynomotion Cut Simulator shows a block of stock in the G-code preview of
+ LinuxCNC's AXIS and gmoccapy and cuts it with the loaded program: the finished
+ part when a program is loaded, and the cut following the tool while it runs.
+ Uncut material is grey, a surface cut by a feed blue and one cut by a rapid
+ red, so a crash shows.  Tools cut with their shape (end mill, ball nose, V
+ bit, T slot, dovetail or any VRML tool image).
+ .
+ It is the Cut Simulator of Dynomotion's KMotionCNC, drawn as a part of
+ LinuxCNC's own preview.  It needs LinuxCNC 2.10 (the OpenGL 3.3 preview) and
+ works with any motion controller: no Dynomotion hardware is required.  One
+ line in a machine's ini file turns it on; see
+ /usr/share/doc/dynomotion-cut-simulator/README.md.

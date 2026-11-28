@@ -5,6 +5,10 @@ that the loaded program cuts, drawn in the preview of gmoccapy, AXIS or any GUI 
 through LinuxCNC's shared preview renderer (`rs274.glcanon`, LinuxCNC 2.10). Grey is uncut
 material, blue a surface cut by a feed, red one cut by a rapid - a crash is visible.
 
+It needs nothing of KMotion at run time: it cuts on any LinuxCNC 2.10 machine, with LinuxCNC's
+own motion controller as well. `packaging/` makes it a Debian package of its own, the
+*Dynomotion Cut Simulator* (below).
+
 The cutting is KMotionCNC's engine, `SimCut.cpp` (in `PC VC Examples/KMotionCNC/`, with
 `SimCut.h` and `SimCutPort.h`; MIT licence, `SimCut-LICENSE.txt` there), unchanged: the same
 file serves KMotionCNC. `SimCut_LinuxCNC_Handoff.md` beside it describes the engine, and
@@ -28,7 +32,11 @@ file serves KMotionCNC. `SimCut_LinuxCNC_Handoff.md` beside it describes the eng
   and **Remove tool image...** for a tool asked for by number (the one in the spindle offered;
   they edit the tool table file and have LinuxCNC read it again), **Create tool...**, which runs
   `tool_dialog.py`: the Create tool dialog as a process of its own (`--images DIR --table FILE
-  --tool N`), for a GUI that is not GTK.
+  --tool N`, `--mm` on a metric machine), for a GUI that is not GTK.
+- `packaging/` - the Debian package: `build-deb.sh`, the control file, the user's `README.md`.
+- `check.py`, `check_feed.py`, `check_ui.py` - `make check`, `make check-feed` (the Stock fed by
+  LinuxCNC's interpreter and by made-up previews, without a display; LinuxCNC stopped) and
+  `make check-ui` (the dialogs' and menus' logic). `LINUXCNC_DIR=...` names another LinuxCNC tree.
 - `3D_Chips with stock.ngc` - LinuxCNC's 3D Chips sample with a `WORKPIECE` comment: a 100 x 100
   x 40 mm block cut with T2, a 1/4 inch ball nose, then a slot round its base with T3, a T-slot
   cutter. `configs/kmotion-sim` opens it at start; its G54 (Z -3 inch) keeps the 60 mm retract
@@ -49,12 +57,12 @@ file serves KMotionCNC. `SimCut_LinuxCNC_Handoff.md` beside it describes the eng
    [DISPLAY]
    USER_COMMAND_FILE = ../../simcut/stock_rc.py    ; from the config folder to this one
 
-   [KMOTION]
+   [KMOTION]                       ; or [CUT_SIMULATOR], which is looked in first
    STOCK = 1                       ; the Stock is on
    STOCK_RESOLUTION = 0            ; lattice spacing in machine units; 0: chosen by the Stock
    STOCK_FOLLOW = 1                ; a run cuts as far as the tool has come (0: always the finished part)
    TOOL_IMAGES = toolimages.txt    ; which tool image each tool has (below); optional
-   ;TOOL_IMAGE_DIR = /path/to/ToolImages    ; where image names without a folder are; default <KMotionX>/KMotion/Data/ToolImages
+   ;TOOL_IMAGE_DIR = /path/to/ToolImages    ; where new tool images go and names without a folder are looked for first (below)
    ;STOCK_BOX = 0 0 -1 4 2 0       ; the block when the program has no WORKPIECE comment (machine units)
    ;STOCK_FILE = part.stock        ; a KMotionCNC Stock file to start every path from
    ;STOCK_LINE_WIDTH = 1.5         ; the path lines are kept in front of the surface by this many pixels
@@ -70,7 +78,10 @@ file serves KMotionCNC. `SimCut_LinuxCNC_Handoff.md` beside it describes the eng
    tool table page; in AXIS a `Stock` menu before `Help` (show or hide the Stock, a tool image
    picked for a tool or taken away, the Create tool dialog), the program's lines and the live
    plot being in AXIS's own View menu. The ini is the only place the Stock is set up; a config
-   without the two lines above has none of it.
+   without the `USER_COMMAND_FILE` line has none of it. The keys are read from `[CUT_SIMULATOR]`
+   (the package's section, for a machine that has nothing else of KMotion) and then from
+   `[KMOTION]`; every one has a default. The lengths among them (`STOCK_BOX`,
+   `STOCK_RESOLUTION`, `STOCK_PIECE`, `STOCK_DEFAULT_DIAMETER`) are in the machine's units.
 3. Load a program whose first lines declare the stock, as `stock-demo.ngc` does:
 
    ```
@@ -87,7 +98,8 @@ file serves KMotionCNC. `SimCut_LinuxCNC_Handoff.md` beside it describes the eng
    LinuxCNC reads the comment in the coordinate system active at that line (G5x, G92), so the
    block moves with the work offset - unlike KMotionCNC's Stock, which is fixed in machine
    coordinates. A cylinder or tube is taken by its bounding box. Without the comment the block
-   is `[KMOTION] STOCK_BOX`, else a Stock file, else nothing is drawn.
+   is the ini file's `STOCK_BOX` (machine coordinates), else a Stock file, else nothing is drawn
+   and a message says so once.
 
 ### Tool shapes
 
@@ -103,16 +115,22 @@ T1 P1 Z0.511 D0.125 ;1/8 end mill [EndMill-z 1in .125.wrl]
 Or in `TOOL_IMAGES`, one tool a line (the table's comment wins when both name one):
 
 ```
-# tool number, then the file (KMotion/Data/ToolImages unless a folder is given)
+# tool number, then the file (in a tool image folder unless a folder is given)
 T1 EndMill-z 1in .125.wrl
 T5 Dovetail-z .750 60deg.wrl
 ```
 
-New shapes: the **Create tool...** button on gmoccapy's tool table page writes an end mill, ball
-nose, V bit, T slot or dovetail from its sizes into the tool image folder, as KMotionCNC's Create
-Tool dialog does, and gives it to the selected tool if asked. It shows KMotionCNC's picture of the tool
-with its sizes lettered (`pictures/`, from KMotionCNC's resources), the letters beside the sizes. It starts from the selected tool's image when that is one it made (the file name says the type and sizes), its file name the image's so the tool is edited in place, else from the table's diameter. `tool_image.py` does the same from
-the command line (sizes in the machine's units, the tip at height 0):
+New shapes: **Create tool...** (the button on gmoccapy's tool table page, the entry of AXIS's
+Stock menu) writes an end mill, ball nose, V bit, T slot or dovetail from its sizes into the tool
+image folder, as KMotionCNC's Create Tool dialog does, and gives it to the tool if asked. It shows
+KMotionCNC's picture of the tool with its sizes lettered (`pictures/`, from KMotionCNC's
+resources), the letters beside the sizes. It starts from the tool's image when that is one it made
+(the file name says the type and sizes), its file name the image's so the tool is edited in place,
+else from the table's diameter. The sizes are asked for in the machine's units; an image made on a
+millimetre machine has ` mm` at the end of its name (`EndMill D4 L40 mm.wrl`), which is how the
+dialog knows the name's sizes are millimetres. The image itself is in inches on every machine,
+as KMotionCNC's are. `tool_image.py` does the same from the command line (sizes in inches, or in
+mm with `--mm` before the tool's kind; the tip at height 0):
 
 ```
 ./tool_image.py endmill  0.125 1.0                      "EndMill D0.125 L1 in.wrl"
@@ -123,8 +141,15 @@ the command line (sizes in the machine's units, the tip at height 0):
 ./tool_image.py --read   dovetail.wrl                                  # the profile the engine makes of any image
 ```
 
-Put the file in `KMotion/Data/ToolImages` (or name its folder) and the tool's line in `TOOL_IMAGES`.
-Any VRML tool image KMotionCNC displays works the same way: the engine spins it about Z.
+Put the file in a tool image folder (or name its folder) and its name in the tool's comment or
+in `TOOL_IMAGES`. Any VRML tool image KMotionCNC displays works the same way: the engine spins it
+about Z.
+
+There are two tool image folders. The ones that came - KMotionCNC's, `KMotion/Data/ToolImages`
+of this checkout, or `ToolImages` beside `kmotion_stock.py` in an installed package - and the one
+for new images: `TOOL_IMAGE_DIR`; without that key the folder that came where it can be written
+(a checkout), else `ToolImages` beside the ini file (an installed package's folder is root's). A
+name without a folder is looked for in the folder for new images first.
 
 The tool marker in the preview is drawn from the image as well, where the tool in the spindle has
 one: the profile spun about the tool's axis, at the marker's place, in the marker's colour and
@@ -132,13 +157,49 @@ transparency. A tool without an image keeps LinuxCNC's cone or cylinder. `STOCK_
 keeps LinuxCNC's marker for every tool.
 
 These are KMotionCNC's VRML tool images, spun about Z by the engine, at scale 1 (as a Tool
-Table Image in KMotionCNC). The tool of a move is the one the preview's tool changes give it,
-else the tool in the spindle when the program was loaded. The preview's interpreter records an
-M6, but not an M61 - which is how KMotionX's M6 remap (`ngc/kmotion_m6.ngc`) sets the tool - so
-with that remap the patch `patches/gcodemodule-m61-tool-change.patch` is needed, else every move
-is cut with the tool that was in the spindle. A tool without an image cuts as a flat end mill of the tool table's
-diameter (`D`); a tool number the table does not have cuts as `STOCK_DEFAULT_DIAMETER` (0: nothing). A Create Tool dialog like KMotionCNC's is not
-written yet; its images can be made there and copied.
+Table Image in KMotionCNC). A tool without an image cuts as a flat end mill of the tool table's
+diameter (`D`); a tool number the table does not have cuts as `STOCK_DEFAULT_DIAMETER`
+(0: nothing).
+
+### The tool of a move
+
+The tool of a move is the one the preview's tool changes give it (`program_tools`):
+
+- Before the program's first tool change, the tool in the spindle. When another tool comes into
+  the spindle, a loaded program that has such moves is given to the Stock again: at once while
+  the machine is idle and no run has been since the load, else at the next run's start (the
+  Stock stays as the run left it until then).
+- After a `T0 M6`, none: nothing is cut.
+- The preview's interpreter records an M6. An M61 - which is how KMotionX's M6 remap
+  (`ngc/kmotion_m6.ngc`) sets the tool - is recorded by LinuxCNC from 10 November 2026 on and
+  with the patch `patches/gcodemodule-m61-tool-change.patch`; without either, the moves after
+  an M61 are cut with the tool of before.
+- A remap that does not tell the preview of the change - gmoccapy's `change_g43.ngc` returns at
+  once in the preview, and its Python glue does not call `CHANGE_TOOL` - leaves the preview
+  with no tool change at all. Where the ini file has `[RS274NGC] REMAP = M6 ...` or `M61 ...`
+  and the preview recorded none, the changes are read from the program's text
+  (`text_tool_changes`: `T.. M6`, `M61 Q..`, by line). Its limits: a change inside a subroutine
+  is not followed (a message names the line), a calculated tool number (`T#1`, `T[#2+1]`) is
+  not known and the tool in the spindle is taken there (in the log), and a change in a branch
+  that is not executed counts as executed.
+
+### What the Stock says
+
+Through the GUI's own messages (AXIS's notifications, gmoccapy's message list; `StockPart.notify`,
+set by `stock_rc.py`), each once: no Stock is drawn for a program (no `WORKPIECE` comment, no
+`STOCK_BOX`; nothing is said about AXIS's own splash program), moves cut nothing (no tool in the
+spindle, a tool with neither a diameter nor an image), tool changes in subroutines are not
+followed. Everything else, and every error, goes into `/tmp/kmotion-stock.log`
+(`KMOTION_STOCK_LOG` names another file).
+
+### Units
+
+LinuxCNC's preview counts in inches on every machine: a metric program's lengths come divided
+by 25.4, and the GUI brings the status's positions to inches before it draws them. The engine
+and KMotionCNC's tool images count in inches too, so the Stock does. What comes in the machine's
+units - the ini file's lengths, the tool table's diameters, the status's position and tool
+offset - is brought to inches with `Settings.scale`: 1 on an inch machine, 1/25.4 on a metric
+one (from `[TRAJ] LINEAR_UNITS`, then the status).
 
 ### When the Stock is cut
 
@@ -146,7 +207,9 @@ written yet; its images can be made there and copied.
 - With `STOCK_FOLLOW = 1`, a run starts from the uncut block and the cut follows the tool: every
   vertex of the lines before the executing line, and on that line the piece the tool is on
   (within 0.01 inch). A long move is cut in pieces of `STOCK_PIECE` (0.05 inch) for that, as
-  KMotionCNC plots long moves in pieces of 0.05 s. At the end of the run, or an abort, the whole program is cut again.
+  KMotionCNC plots long moves in pieces of 0.05 s. At the end of the run the whole program is
+  cut. A run that is stopped leaves the cut, and the executed path, where the tool stopped; the
+  next start begins from the uncut block again.
 - Jogging and MDI moves do not cut (as in KMotionCNC).
 
 ### The executed path
@@ -200,6 +263,29 @@ handoff's section 4: KMotionCNC pulls the lines nearer instead), and drawn with
 Debugging: with the environment variable `KMOTION_STOCK_DEBUG=<file>` the part appends what it
 uploads (each block's vertices, their extent and kinds) and the matrices of a frame now and then.
 
+## The package: Dynomotion Cut Simulator
+
+`packaging/build-deb.sh` builds `dist/dynomotion-cut-simulator_<version>~deb<N>_<arch>.deb` for
+the system it is run on (needs `g++`, `make`, `python3-dev`, `python3-pybind11`, `python3-numpy`,
+`dpkg-dev`; `lintian` is run when it is there): the engine built for that release's Python, the
+Python files of this folder, `pictures/`, KMotionCNC's tool images, `stock-demo.ngc`, and
+`packaging/README.md` as the user's manual. Everything goes into
+`/usr/lib/dynomotion-cut-simulator` and `/usr/share/doc/dynomotion-cut-simulator`; the user
+turns it on with `[DISPLAY] USER_COMMAND_FILE = /usr/lib/dynomotion-cut-simulator/stock_rc.py`
+and sets it up in `[CUT_SIMULATOR]`.
+
+One package per Debian release and CPU: the module is tied to the release's Python (Debian 13:
+3.13, Debian 12: 3.11). It does not depend on a LinuxCNC package (`Enhances: linuxcnc-uspace`):
+its users run a LinuxCNC 2.10 built from source, in place or installed, and no archive has a
+packaged one with the new preview yet. On a LinuxCNC without `rs274.glcanon_scene` (2.9, or a
+2.10 from before August 2026) `stock_rc.py` says in the GUI's messages that the Stock is not
+shown, and the GUI runs on without it.
+
+LinuxCNC's preview is still being worked on (the canon's tool list became a dictionary in
+November 2026), and the Stock reads its internals: a package is to be checked against the
+LinuxCNC it is meant for - `make check-feed check-ui LINUXCNC_DIR=<that tree>`, then a look at
+AXIS and gmoccapy.
+
 ## Not yet
 
 - Buttons to save, load and unload Stock files (the part has `save`, `load`, `unload` for a GUI
@@ -211,8 +297,10 @@ uploads (each block's vertices, their extent and kinds) and the matrices of a fr
   (its tool table is the separate tooledit program) and edits the table file, then has LinuxCNC
   read it again; another GUI edits the comment or `TOOL_IMAGES`.
 - Several `(WORKPIECE,...)` pieces, cylinders and tubes as such (one box for now).
-- Jogging does not cut; after an abort the whole program is cut, not the part up to the tool.
-- The engine's automatic resolution starts at 0.001 inch; on a millimetre machine that is
-  finer than meant (the memory budget still coarsens it).
+- Jogging and MDI moves do not cut.
+- Lathes. The QtVCP GUIs: they draw through the same renderer and run a user command file
+  too, but `stock_rc.py` knows only gmoccapy's and AXIS's widgets, and nothing was tried there.
+- Tool changes inside subroutines and calculated tool numbers where the changes are read from
+  the program's text (a remapped M6 that does not tell the preview).
 - One draw call per block from Python; a very fine Stock (millions of triangles) may want the
   blocks merged or drawn from C++.

@@ -15,7 +15,7 @@ import tkinter.simpledialog
 
 import kmotion_stock
 
-log = logging.getLogger("kmotion-stock")
+log = logging.getLogger("kmotion_stock")
 HERE = os.path.dirname(os.path.abspath(__file__))
 MENU = ".menu.stock"
 SHOW_VAR = "kmotion_stock_show"
@@ -69,12 +69,12 @@ def install(root, o, stat, command, part):
         tool = ask_tool("Tool image")
         if not tool:
             return
-        path = tkinter.filedialog.askopenfilename(title="Tool image for tool %d" % tool, parent=root, initialdir=image_dir,
+        path = tkinter.filedialog.askopenfilename(title="Tool image for tool %d" % tool, parent=root,
+                                                  initialdir=part.images.browse_dir(),
                                                   filetypes=[("Tool images (VRML)", "*.wrl"), ("All files", "*")])
         if not path:
             return
-        name = os.path.basename(path) if os.path.normpath(os.path.dirname(os.path.abspath(path))) == os.path.normpath(image_dir) else path
-        assign(tool, name)
+        assign(tool, part.images.short_name(path))
 
     def on_remove_image():
         tool = ask_tool("Remove tool image")
@@ -88,6 +88,8 @@ def install(root, o, stat, command, part):
         args = [sys.executable, os.path.join(HERE, "tool_dialog.py"), "--images", image_dir, "--tool", str(tool)]
         if table:
             args += ["--table", table]
+        if getattr(part.settings, "metric", False):            # a metric machine: the dialog asks in mm
+            args += ["--mm"]
         env = dict(os.environ)                                 # LinuxCNC's python modules, where AXIS has them from
         rs274 = sys.modules.get("rs274")
         if rs274 is not None and getattr(rs274, "__file__", None):

@@ -12,13 +12,14 @@ what it hands over.
 
 install() adds a StockPart to the widget's scene, before the program lines, and times redraws
 while the engine cuts.  stock_rc.py does that from [DISPLAY] USER_COMMAND_FILE; README.md has the
-ini keys ([KMOTION] STOCK, STOCK_RESOLUTION, STOCK_BOX, STOCK_FILE, STOCK_FOLLOW, TOOL_IMAGES,
+ini keys (STOCK, STOCK_RESOLUTION, STOCK_BOX, STOCK_FILE, STOCK_FOLLOW, TOOL_IMAGES,
 TOOL_IMAGE_DIR, STOCK_LINE_WIDTH, STOCK_DEFAULT_DIAMETER, STOCK_PIECE, STOCK_TOOL_SHAPE,
-STOCK_DONE_PATH).
+STOCK_DONE_PATH; in [CUT_SIMULATOR], or in [KMOTION] with a KMotionX configuration's other keys).
+It needs nothing of KMotion at run time: LinuxCNC's own motion controller serves as well.
 
 What the Stock is cut with
   - The block: the program's (WORKPIECE,BOX,...) comment (the first one; a cylinder or tube is
-    taken by its bounding box), else [KMOTION] STOCK_BOX, else a Stock file (STOCK_FILE), else
+    taken by its bounding box), else the ini file's STOCK_BOX, else a Stock file (STOCK_FILE), else
     nothing is drawn.  Machine coordinates, as the preview draws them.
   - The path: the preview's vertices as poses, the tool tip in machine coordinates (the preview
     draws the tip), a move longer than STOCK_PIECE (0.05 inch) in pieces of that length so that the
@@ -26,21 +27,38 @@ What the Stock is cut with
     cuts as a rapid (red), a feed or arc as a feed (blue); dwell and tool change markers are poses
     without a move.  Arcs come already segmented.
   - The tool of each vertex: the tool the preview recorded there (its tool changes, M6; with the
-    gcodemodule patch of KMotionX/linuxcnc/patches also M61, which the M6 remap uses), else the
-    tool in the spindle.  Its shape is the tool image named for it in [KMOTION] TOOL_IMAGES
-    (KMotionCNC's VRML tool images, at scale 1), else a flat end mill of the tool table's diameter.
+    gcodemodule patch of KMotionX/linuxcnc/patches also M61; the M6 remap ends in an M6); before
+    the program's first change, the tool in the spindle (another one there later: the program is
+    given again); after a T0 M6, none.  Where the ini file remaps M6 or M61 and the preview
+    recorded no change (gmoccapy's remap does not tell it), the changes are read from the
+    program's text (text_tool_changes).  Its shape is the tool image named for it (the tool table,
+    TOOL_IMAGES; KMotionCNC's VRML tool images, at scale 1), else a flat end mill of the tool
+    table's diameter.
   - The tool direction (4 and 5 axis): from the A, B and C positions the renderer recorded at each
     vertex, turned as KMotionCNC's viewer turns the tool: about X by A, then about Y by B, then
     about Z by C.  The part is taken as fixed and the tool as pivoting (RTCP), whatever the
     machine's kinematics do to achieve that.
 
+Units
+  The preview counts in inches on every machine: LinuxCNC's gcode module hands it a metric
+  program's lengths divided by 25.4, and the GUI brings the status's positions to inches before it
+  draws them.  The engine and KMotionCNC's tool images count in inches too, so the Stock does.
+  What comes in the machine's units - the ini file's STOCK_BOX, STOCK_RESOLUTION, STOCK_PIECE and
+  STOCK_DEFAULT_DIAMETER, the tool table's diameters, the status's position and tool offset - is
+  brought to inches with Settings.scale: 1 on an inch machine, 1/25.4 on a metric one.
+
 When the Stock is cut
   - A program loaded: the whole program is cut at once, the finished part is shown.
   - A run (STOCK_FOLLOW = 1, the default): when the program starts the Stock goes back to uncut
     and is cut as far as the tool has come: every vertex of the lines before the executing line
-    (stat.motion_line), and on that line the piece the tool is on.  At the end, or an abort, the
-    whole program is cut again.
+    (stat.motion_line), and on that line the piece the tool is on.  At the end the whole program
+    is cut; a run that is stopped leaves the cut, and the executed path, where the tool stopped.
   - Jogging and MDI do not cut.
+
+What it says (StockPart.notify, the GUI's own messages; each once)
+  No Stock for a program (no WORKPIECE comment, no STOCK_BOX), moves that cut nothing (no tool in
+  the spindle, a tool with neither a diameter nor an image), tool changes in subroutines that the
+  reading of the text does not follow.
 
 The executed path (STOCK_DONE_PATH = 1, the default)
   The part of the program's path a run has executed is drawn over the program's lines: from the
@@ -180,15 +198,44 @@ VERTEX_BYTES = 20
 
 # ---------------------------------------------------------------------------- settings
 
+#: The ini file's sections with the Stock's keys: [CUT_SIMULATOR] (the Dynomotion Cut Simulator
+#: package, for any LinuxCNC machine) before [KMOTION] (a KMotionX configuration, which has its
+#: other keys there too)
+INI_SECTIONS = ("CUT_SIMULATOR", "KMOTION")
+#: [TRAJ] LINEAR_UNITS, the words LinuxCNC takes, as inches - the preview's unit - per machine unit
+LINEAR_UNITS = {"mm": 1 / 25.4, "metric": 1 / 25.4, "in": 1.0, "inch": 1.0, "imperial": 1.0}
+#: an [RS274NGC] REMAP of M6 or M61 (Settings.m6_remapped)
+M6_REMAP = re.compile(r"\s*M0*61?(?:\s|$)", re.IGNORECASE)
+#: the programs AXIS opens by itself when it starts: nothing is said about them (StockPart._tell)
+SPLASH_FILES = ("axis.ngc", "axis_mm.ngc")
+
+
+def inches_per_unit(stat, default=1.0):
+    """How many inches one machine unit is, from the status (its linear_units is machine units per
+    mm; the preview's own to_internal_linear_unit divides by the same): 1 on an inch machine,
+    1/25.4 on a metric one.  default for a status that does not say."""
+    try:
+        lu = float(getattr(stat, "linear_units", 0) or 0)
+    except (TypeError, ValueError):
+        lu = 0.0
+    return 1.0 / (25.4 * lu) if lu > 0 else default
+
+
 class Settings:
-    """The [KMOTION] keys of the ini file that concern the Stock (README.md)."""
+    """The keys of the ini file that concern the Stock, in [CUT_SIMULATOR] or [KMOTION] (README.md).
+    The lengths among them are given in the machine's units: given_box, given_resolution,
+    given_default_diameter and given_piece keep them so, and box, resolution, default_diameter and
+    piece are the same in inches, as the preview and the engine count (set_scale)."""
 
     def __init__(self, ini, ini_dir):
         self.ini_dir = ini_dir
 
         def get(key, default=None):
-            v = ini.find("KMOTION", key)
-            return v if v not in (None, "") else default
+            for section in INI_SECTIONS:
+                v = ini.find(section, key)
+                if v not in (None, ""):
+                    return v
+            return default
 
         def path(key, default=None):
             v = get(key, default)
@@ -197,34 +244,70 @@ class Settings:
             return os.path.normpath(os.path.join(ini_dir, os.path.expanduser(v)))
 
         self.enabled = get("STOCK", "1").strip() not in ("0", "no", "off")
-        self.resolution = float(get("STOCK_RESOLUTION", "0"))
+        self.given_resolution = float(get("STOCK_RESOLUTION", "0"))
         box = get("STOCK_BOX")
-        self.box = None
+        self.given_box = None
         if box:
             vals = [float(v) for v in box.replace(",", " ").split()]
             if len(vals) == 6:
-                self.box = (tuple(vals[:3]), tuple(vals[3:]))
+                self.given_box = (tuple(vals[:3]), tuple(vals[3:]))
             else:
-                log.error("[KMOTION] STOCK_BOX needs six numbers (xmin ymin zmin xmax ymax zmax), not %r", box)
+                log.error("STOCK_BOX needs six numbers (xmin ymin zmin xmax ymax zmax), not %r", box)
         self.stock_file = path("STOCK_FILE")
         self.follow = get("STOCK_FOLLOW", "1").strip() not in ("0", "no", "off")
         self.tool_images = path("TOOL_IMAGES")
         tt = ini.find("EMCIO", "TOOL_TABLE")
         self.tool_table = os.path.normpath(os.path.join(ini_dir, os.path.expanduser(tt))) if tt else None
+        # the tool images that come with it (KMotionCNC's): beside this file in an installed
+        # package, else KMotionX's. New images go to TOOL_IMAGE_DIR; without one, in with the ones
+        # that came when that folder can be written (a KMotionX checkout), else into ToolImages
+        # beside the ini file (an installed package's folder is root's). A name is looked for in
+        # the folder for new images first, then among the ones that came (ToolImages.path)
         here = os.path.dirname(os.path.abspath(__file__))
-        self.tool_image_dir = path("TOOL_IMAGE_DIR") or os.path.normpath(
+        packaged = os.path.join(here, "ToolImages")
+        self.tool_image_library = packaged if os.path.isdir(packaged) else os.path.normpath(
             os.path.join(here, "..", "..", "..", "KMotion", "Data", "ToolImages"))
+        self.tool_image_dir = path("TOOL_IMAGE_DIR") or (
+            self.tool_image_library if os.access(self.tool_image_library, os.W_OK)
+            else os.path.join(ini_dir, "ToolImages"))
         self.line_width = float(get("STOCK_LINE_WIDTH", "1.5"))
-        self.default_diameter = float(get("STOCK_DEFAULT_DIAMETER", "0"))
+        self.given_default_diameter = float(get("STOCK_DEFAULT_DIAMETER", "0"))
         self.tool_shape = get("STOCK_TOOL_SHAPE", "1").strip() not in ("0", "no", "off")
         self.done_path = get("STOCK_DONE_PATH", "1").strip() not in ("0", "no", "off")
-        self.piece = get("STOCK_PIECE")                      # None: 0.05 inch in the machine's units
+        self.given_piece = None                              # None: 0.05 inch
+        piece = get("STOCK_PIECE")
+        if piece is not None:
+            try:
+                self.given_piece = float(piece)
+            except ValueError:
+                log.error("STOCK_PIECE is not a number: %r", piece)
         coords = (ini.find("TRAJ", "COORDINATES") or "XYZ").upper()
         self.rotary = any(a in coords for a in "ABC")
         geometry = (ini.find("DISPLAY", "GEOMETRY") or "XYZ").upper().replace(" ", "")
         if geometry.lstrip("-") != "XYZ" and geometry != "XYZ":
             log.warning("[DISPLAY] GEOMETRY is %r: the Stock takes the preview's coordinates as machine "
                         "coordinates, which they are only for XYZ", geometry)
+        # an M6 or M61 the ini file remaps to a program of the machine's own: the preview is then told
+        # of a tool change only if that remap tells it (gmoccapy's does not), and the Stock reads the
+        # program's text for them (text_tool_changes)
+        findall = getattr(ini, "findall", None)
+        try:
+            remaps = list(findall("RS274NGC", "REMAP") or ()) if callable(findall) else [ini.find("RS274NGC", "REMAP")]
+        except Exception:
+            remaps = []
+        self.m6_remapped = any(M6_REMAP.match(r) for r in remaps if r)
+        units = (ini.find("TRAJ", "LINEAR_UNITS") or "").strip().lower()
+        self.set_scale(LINEAR_UNITS.get(units, 1.0))             # until a status says (StockPart._units)
+
+    def set_scale(self, scale):
+        """The machine's unit in inches (1, or 1/25.4 on a metric machine): the ini file's lengths as
+        the preview and the engine count them."""
+        self.scale = float(scale)
+        self.metric = abs(self.scale * 25.4 - 1.0) < 1e-6
+        self.resolution = self.given_resolution * self.scale
+        self.box = self.given_box and tuple(tuple(v * self.scale for v in corner) for corner in self.given_box)
+        self.default_diameter = self.given_default_diameter * self.scale
+        self.piece = 0.05 if self.given_piece is None else self.given_piece * self.scale
 
 
 IMAGE_TAG = re.compile(r"\[([^\[\]]*\.wrl)\]", re.IGNORECASE)
@@ -303,15 +386,17 @@ def read_tool_table_images(file):
 class ToolImages:
     """Which tool image (KMotionCNC VRML) each tool number has, from two places: the tool table's
     comments ("[name.wrl]" in a tool's comment, which gmoccapy's tool table page edits: the Tool
-    image and Create tool buttons of gmoccapy_stock.py put it there), and [KMOTION] TOOL_IMAGES, one
-    tool a line: the tool number (T1 or 1) and then the file name, which may have blanks.  A name
-    without a folder is looked for in TOOL_IMAGE_DIR.  # starts a comment.  The table's comment wins.
-    changed() says whether either file has changed since reload()."""
+    image and Create tool buttons of gmoccapy_stock.py put it there), and the ini file's TOOL_IMAGES,
+    one tool a line: the tool number (T1 or 1) and then the file name, which may have blanks.  A name
+    without a folder is looked for in image_dir (TOOL_IMAGE_DIR, where new images go) and then in
+    library_dir (the images that came with the Stock), when that is another folder.  # starts a
+    comment.  The table's comment wins.  changed() says whether either file has changed since reload()."""
 
-    def __init__(self, file, image_dir, tool_table=None):
+    def __init__(self, file, image_dir, tool_table=None, library_dir=None):
         self.file = file
         self.tool_table = tool_table
         self.image_dir = image_dir
+        self.library_dir = library_dir if library_dir and os.path.normpath(library_dir) != os.path.normpath(image_dir) else None
         self.by_number = {}
         self.from_table = {}
         self._missing = set()
@@ -358,7 +443,32 @@ class ToolImages:
         return self.from_table.get(number) or self.by_number.get(number) or ""
 
     def path(self, name):
-        return name if os.path.isabs(name) else os.path.join(self.image_dir, name)
+        """The file of an image's name: as given with a folder, else in image_dir, else (when it is
+        not there) among the images that came with the Stock."""
+        if os.path.isabs(name):
+            return name
+        path = os.path.join(self.image_dir, name)
+        if self.library_dir and not os.path.exists(path):
+            library = os.path.join(self.library_dir, name)
+            if os.path.exists(library):
+                return library
+        return path
+
+    def short_name(self, path):
+        """What to write into a tool table for an image file: its bare name when path() finds this
+        file by it (the file is in one of the two folders), else the whole path."""
+        full = os.path.normpath(os.path.abspath(path))
+        name = os.path.basename(full)
+        return name if os.path.normpath(os.path.abspath(self.path(name))) == full else full
+
+    def browse_dir(self):
+        """Where a file chooser for a tool image starts: the folder for new images once it has
+        some, else the images that came with the Stock."""
+        try:
+            own = any(f.lower().endswith(".wrl") for f in os.listdir(self.image_dir))
+        except OSError:
+            own = False
+        return self.image_dir if own or not self.library_dir else self.library_dir
 
     def image(self, number):
         """The file of the tool's image, or "" when it has none (or the file is missing)."""
@@ -470,35 +580,61 @@ def split_moves(tips, lines, tools, flags, axis, piece):
     return out_tips, out_lines, out_tools, out_flags, out_axis
 
 
-def vertex_tools(geom, spindle_tool=0):
-    """The tool number at every vertex, (n,) int64.  The renderer records at each vertex an
-    ordinal into its list of tool changes (geom.tool_numbers: entry 0 is "none yet"), not the
-    number itself.  Where no change has been recorded the tool is the one in the spindle: a
-    program that changes no tool cuts with it, and so do the moves before its first change."""
+def table_diameters(canon, scale=1.0):
+    """{tool number: diameter} of the preview's tool table, canon.tools: a list of the status's entries
+    in LinuxCNC up to November 2026 (the spindle's a bare tuple after a tool change), since then
+    {tool number: Tool}.  The table is in the machine's units; scale (Settings.scale) gives inches."""
+    tools = getattr(canon, "tools", ()) or ()
+    if isinstance(tools, dict):
+        tools = tools.values()
+    out = {}
+    for t in tools:
+        try:
+            if t.id > 0:
+                out[int(t.id)] = float(t.diameter) * scale
+        except AttributeError:
+            pass
+    return out
+
+
+def program_tools(geom, text=None):
+    """The tool number the program gives every vertex, (n,) int64; -1 where it has changed none
+    yet (the tool in the spindle counts there).  The renderer records at each vertex an ordinal
+    into its list of tool changes (geom.tool_numbers: entry 0 is "none yet"), not the number
+    itself.  text: the tool changes of the program's text (a TextTools), taken when the renderer
+    recorded none (a machine whose remapped M6 does not tell the preview)."""
     ordinals = np.asarray(geom.tools, dtype=np.int64)
     numbers = list(getattr(geom, "tool_numbers", None) or [None])
     table = np.array([int(n) if n is not None else 0 for n in numbers] or [0], dtype=np.int64)
-    known = (ordinals >= 0) & (ordinals < len(table))
-    tools = table[np.where(known, ordinals, 0)]
-    if spindle_tool:
-        tools = np.where(tools == 0, int(spindle_tool), tools)
-    return tools
+    if text is not None and text.changes and not table[1:].any():
+        return text.at(geom.lines)
+    changed = (ordinals > 0) & (ordinals < len(table))
+    return np.where(changed, table[np.where(changed, ordinals, 0)], -1)
 
 
-def program_poses(geom, stock, images, diameters, default_diameter=0.0, piece=0.0, spindle_tool=0):
+def vertex_tools(geom, spindle_tool=0, text=None):
+    """The tool number at every vertex, (n,) int64: the program's (program_tools), and where it
+    has changed none yet the one in the spindle - a program that changes no tool cuts with it,
+    and so do the moves before its first change."""
+    tools = program_tools(geom, text)
+    return np.where(tools < 0, int(spindle_tool or 0), tools)
+
+
+def program_poses(geom, stock, images, diameters, default_diameter=0.0, piece=0.0, spindle_tool=0, text=None):
     """Feed the program's vertices to the engine as poses.  Returns the per-pose line numbers
     (int64), tip positions and SIMPOSE flags, or None when the program has no vertices.
 
     geom: rs274.glcanon_bake.ProgramGeometry; stock: kmotion_simcut.Stock; images: ToolImages;
-    diameters: {tool number: diameter} from the tool table (machine units); default_diameter for a tool
+    diameters: {tool number: diameter} from the tool table, in inches as the positions are
+    (table_diameters); default_diameter for a tool
     number that is not in it (0: such a tool cuts nothing); piece: a move longer than this is given in
     pieces (split_moves), 0 for none; spindle_tool: the tool in the spindle, for vertices before any
-    tool change (vertex_tools)."""
+    tool change, and text: the tool changes of the program's text (vertex_tools)."""
     if geom is None or getattr(geom, "is_empty", True) or len(geom) == 0:
         return None
     tips = tip_positions(geom)
     kinds = geom.kinds
-    tools = vertex_tools(geom, spindle_tool)
+    tools = vertex_tools(geom, spindle_tool, text)
     index_of = {}
     for number in np.unique(tools):
         number = int(number)
@@ -549,6 +685,113 @@ def _without_comments(line):
                 break
             out.append(ch)
     return "".join(out)
+
+
+O_WORD = re.compile(r"(?:N[0-9.]+)?O(?:<[^>]*>|[0-9]+)(ENDSUB|SUB|CALL)?")             # an o-word's line, blanks out, upper case
+PARAM_SET = re.compile(r"(#<[0-9]+>|#[0-9]+)=")                                       # a parameter given a value
+NUMBER = re.compile(r"[-+]?(?:[0-9]+\.?[0-9]*|\.[0-9]+)(?![0-9.])")
+_TOOL_VALUE = r"(#<[0-9]+>|#[0-9]+|[0-9]+\.?[0-9]*)"                                   # a number or a parameter
+T_WORD = re.compile(r"(?<![A-Z_])T" + _TOOL_VALUE + "?")       # no value: an expression, T[#1+1]
+Q_WORD = re.compile(r"(?<![A-Z_])Q" + _TOOL_VALUE + "?")
+M6_WORD = re.compile(r"(?<![A-Z_])M0*6(1?)(?![0-9.])")                                # M6, or M61 (group 1)
+
+
+class TextTools:
+    """A program's tool changes as its text has them (text_tool_changes)."""
+
+    def __init__(self):
+        self.changes = []                                      # (line, tool number; -1: not known), in the file's order
+        self.subs = []                                         # (first, last line) of each subroutine in the file
+        self.calls = []                                        # the lines outside a subroutine that call one
+        self.in_subs = []                                      # the lines of tool changes inside a subroutine: not followed
+        self.unknown = []                                      # the lines of changes whose tool is not a plain number
+
+    def at(self, lines):
+        """The tool number at vertices labelled with these lines, in the order they are executed: the
+        last change at or above the line in the file, -1 before the first.  A vertex inside a
+        subroutine counts at the line it was called from: the first call below the last vertex
+        outside one (that vertex's own line when no call follows it)."""
+        lines = np.asarray(lines, dtype=np.int64)
+        at = lines
+        if self.subs and len(lines):
+            first = np.array([a for a, _ in self.subs], dtype=np.int64)
+            last = np.array([b for _, b in self.subs], dtype=np.int64)
+            i = np.maximum(np.searchsorted(first, lines, side="right") - 1, 0)
+            inside = (lines >= first[i]) & (lines <= last[i])
+            if inside.any():
+                outside = np.maximum.accumulate(np.where(inside, -1, np.arange(len(lines))))
+                above = np.where(outside >= 0, lines[np.maximum(outside, 0)], 0)
+                calls = np.array(sorted(self.calls) or [0], dtype=np.int64)
+                j = np.searchsorted(calls, above, side="right")
+                called = np.where(j < len(calls), calls[np.minimum(j, len(calls) - 1)], above)
+                at = np.where(inside, np.maximum(called, above), lines)
+        change_lines = np.array([c[0] for c in self.changes], dtype=np.int64)
+        tools = np.array([-1] + [c[1] for c in self.changes], dtype=np.int64)
+        return tools[np.searchsorted(change_lines, at, side="right")]
+
+
+def text_tool_changes(path):
+    """The tool changes in a program's text, for a machine whose M6 is remapped.  The preview is
+    told of a tool change by the interpreter's own M6 (and M61) only; a remap that does not pass it
+    on there (gmoccapy's change_g43.ngc returns before its M6 in the preview) leaves the whole
+    program with the tool in the spindle.  Read here as far as text goes: each M6 with the last T
+    word at or above it, each M61 with its Q word - a number, or a parameter the text set to a
+    number above (T#<tool>).  Not the changes inside a subroutine, and not a tool number that is
+    computed.  A TextTools, or None when the file cannot be read."""
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            text = f.read().splitlines()
+    except (OSError, TypeError) as e:
+        log.warning("%s: not read for its tool changes (%s)", path, e)
+        return None
+    out = TextTools()
+    names, params = {}, {}
+    selected, sub_from = None, None                            # the tool of the last T word (None: not known)
+
+    def value(word):
+        if not word:
+            return None
+        v = params.get(word) if word[0] == "#" else float(word)
+        return None if v is None else int(round(v))
+
+    for n, raw in enumerate(text, 1):
+        code = re.sub(r"\s+", "", _without_comments(raw)).upper().lstrip("/")
+        code = NAMED_PARAM.sub(lambda m: "#<%d>" % names.setdefault(m.group(0), len(names)), code)
+        o = O_WORD.match(code)
+        if o:
+            if o.group(1) == "SUB":
+                sub_from = n
+            elif o.group(1) == "ENDSUB" and sub_from is not None:
+                out.subs.append((sub_from, n))
+                sub_from = None
+            elif o.group(1) == "CALL" and sub_from is None:
+                out.calls.append(n)
+            continue
+        if sub_from is not None:
+            if M6_WORD.search(code):
+                out.in_subs.append(n)
+            continue
+        t = T_WORD.search(code)
+        if t:
+            selected = value(t.group(1))
+        for m in M6_WORD.finditer(code):                       # a line's T word counts before its M6
+            if m.group(1):                                     # M61 Q: the tool it says is in the spindle
+                q = Q_WORD.search(code)
+                tool = value(q.group(1)) if q else None
+            else:
+                tool = selected
+            out.changes.append((n, -1 if tool is None else tool))
+            if tool is None:
+                out.unknown.append(n)
+        for m in PARAM_SET.finditer(code):                     # a line's parameters are set after its words are read
+            number = NUMBER.match(code, m.end())
+            if number:
+                params[m.group(1)] = float(number.group(0))
+            else:
+                params.pop(m.group(1), None)                   # computed: not known
+    if sub_from is not None:
+        out.subs.append((sub_from, len(text)))
+    return out
 
 
 def workpiece_units(canon, stat, geom):
@@ -612,8 +855,14 @@ def workpiece_units(canon, stat, geom):
         m = np.asarray(wp.machine_points, dtype=np.float64)
         p = np.asarray(wp.points, dtype=np.float64)
         m2 = origin + r * (m - origin)
-        wp.points = m2 + (p - m) if p.shape == m.shape else p.mean(axis=0) + r * (p - p.mean(axis=0))
+        centre = p.mean(axis=0)
+        wp.points = m2 + (p - m) if p.shape == m.shape else centre + r * (p - centre)
         wp.machine_points = m2
+        mesh = getattr(wp, "mesh", None)                        # the solid's surface (LinuxCNC of late 2026 on): the same
+        if mesh is not None and len(mesh):                      # scaling about the same point, its normals as they are
+            q = np.array(mesh, dtype=np.float32)
+            q[:, :3] = np.asarray(wp.points, dtype=np.float64).mean(axis=0) + r * (q[:, :3].astype(np.float64) - centre)
+            wp.mesh = q
         for k, v in list(wp.params.items()):
             if isinstance(v, (int, float)) and not isinstance(v, bool):
                 wp.params[k] = v * r
@@ -661,7 +910,8 @@ class StockPart(glcanon_scene.Part):
     def __init__(self, settings):
         self.settings = settings
         self.visible = settings.enabled
-        self.images = ToolImages(settings.tool_images, settings.tool_image_dir, settings.tool_table)
+        self.images = ToolImages(settings.tool_images, settings.tool_image_dir, settings.tool_table,
+                                 getattr(settings, "tool_image_library", None))
         self._ticks = 0
         self.stock = sim.Stock()
         self._canon = None
@@ -683,6 +933,13 @@ class StockPart(glcanon_scene.Part):
         self._generation = None
         self._was_busy = False
         self._stat = None                                      # the GUI's status, as last drawn with (tick)
+        self._spindle_tool = 0                                 # the tool in the spindle when the program was given
+        self._spindle_matters = False                          # ... and whether moves of the program take it
+        self._ran = False                                      # a run has started since the program was given
+        self.notify = None                                     # notify(text): the GUI's own messages (stock_rc.py)
+        self._notices = []                                     # waiting for tick() to give them
+        self._told = set()                                     # said already
+        self._hush = False                                     # the program is one AXIS opened by itself
         self._loaded = False
         if settings.stock_file:
             err, lo, hi, res = self.stock.load(settings.stock_file)
@@ -707,8 +964,38 @@ class StockPart(glcanon_scene.Part):
             self.stock.define(box[0], box[1], self.settings.resolution)
             self._box = box
 
-    def load_program(self, canon, stat):
-        """A program was loaded in the widget: its path is the path to cut with."""
+    def _units(self, stat):
+        """The machine's unit as the status has it, should the ini file's [TRAJ] LINEAR_UNITS have
+        said otherwise (or nothing): the ini file's lengths follow, and a program given before is
+        given again."""
+        scale = inches_per_unit(stat, self.settings.scale)
+        if abs(scale - self.settings.scale) > 1e-9:
+            log.info("the machine's unit is %g inch by the status (%g by the ini file): the ini file's lengths taken so",
+                     scale, self.settings.scale)
+            self.settings.set_scale(scale)
+            self._canon = self._program_key = None
+
+    def _tell(self, message, key=None):
+        """Something the user should know about the program loaded (it has no Stock, a tool cuts
+        nothing): logged, and given once to the GUI's own messages (notify, from tick(): not from
+        inside a frame's drawing).  Nothing is said about the program AXIS opens by itself."""
+        log.warning("%s", message)
+        key = key or message
+        if self._hush or key in self._told or len(self._notices) >= 20:
+            return
+        self._told.add(key)
+        self._notices.append(message)
+
+    def _spindle_changed(self, stat):
+        """The tool in the spindle is another than the program was given with, and moves of the
+        program take it (the ones before its first tool change)."""
+        return (self._lines is not None and self._spindle_matters
+                and int(getattr(stat, "tool_in_spindle", 0) or 0) != self._spindle_tool)
+
+    def load_program(self, canon, stat, again=False):
+        """A program was loaded in the widget: its path is the path to cut with.  again: the one
+        that is loaded is given once more (another tool in the spindle)."""
+        self._units(stat)
         new = canon is not self._canon
         geom = getattr(canon, "program_geometry", None)
         empty = geom is None or getattr(geom, "is_empty", True)
@@ -720,7 +1007,8 @@ class StockPart(glcanon_scene.Part):
         # the same program again, during its run or within moments of its end: gmoccapy reloads
         # the display whenever the interpreter goes idle (a pause, an abort, the end). Loaded
         # again later, while idle, it is the user's reload: a fresh load, the whole program cut
-        same = key == self._program_key and self._lines is not None and (self._running or time.time() - self._ended_at < 2.0)
+        same = (not again and key == self._program_key and self._lines is not None
+                and (self._running or time.time() - self._ended_at < 2.0))
         self._program_key = key
         if same:
             # the engine keeps its poses and its cut, as it would have shown the block whole and
@@ -750,7 +1038,12 @@ class StockPart(glcanon_scene.Part):
             self._clear_from = 0
         self._canon = canon
         self._running = False
+        self._ran = False
         self._done = 0
+        self._spindle_matters = False
+        path = getattr(stat, "file", None) or ""
+        self._hush = (os.path.basename(path) in SPLASH_FILES
+                      and os.path.basename(os.path.dirname(path)) == "images")
         self.stock.clear_poses()
         self._lines = self._tips = self._flags = None
         self._path_version += 1
@@ -766,19 +1059,29 @@ class StockPart(glcanon_scene.Part):
                 log.exception("the WORKPIECE comments' units")
         box = stock_box(canon, self.settings)
         spindle = int(getattr(stat, "tool_in_spindle", 0) or 0)
+        recorded = list(getattr(geom, "tool_numbers", []))[1:]
         log.info("program: %d vertices, lines %s..%s, tool changes %s, tool in the spindle %d, box %s", len(geom),
-                 int(geom.lines.min()), int(geom.lines.max()), list(getattr(geom, "tool_numbers", []))[1:], spindle, box)
+                 int(geom.lines.min()), int(geom.lines.max()), recorded, spindle, box)
+        text = None
+        if self.settings.m6_remapped and not any(recorded):
+            text = text_tool_changes(path)
+            if text is not None and not (text.changes or text.in_subs):
+                text = None
+        if text is not None:
+            log.info("program: M6 is remapped here and the preview recorded no tool change: from the program's text, (line, tool) %s%s",
+                     text.changes[:40], " ..." if len(text.changes) > 40 else "")
+            if text.unknown:
+                log.warning("program: the tool changes at lines %s give no plain tool number: the tool in the spindle is taken there",
+                            text.unknown[:20])
+            if text.in_subs:
+                self._tell("the tool changes inside the program's subroutines (line %s) are not followed: M6 is remapped on this "
+                           "machine, and the preview is not told of a tool change" % ", ".join(str(n) for n in text.in_subs[:5]),
+                           ("in-subs", path))
         self._define(box)
-        diameters = {}
-        for t in getattr(canon, "tools", ()) or ():
-            try:
-                if t.id > 0:
-                    diameters[int(t.id)] = float(t.diameter)
-            except AttributeError:
-                pass
+        diameters = table_diameters(canon, self.settings.scale)
         try:
             fed = program_poses(geom, self.stock, self.images, diameters, self.settings.default_diameter,
-                                self._piece(stat), spindle)
+                                self.settings.piece, spindle, text)
         except Exception:
             log.exception("the program could not be given to the Stock")
             fed = None
@@ -786,8 +1089,34 @@ class StockPart(glcanon_scene.Part):
             log.info("program: nothing given to the Stock")
             return
         self._lines, self._tips, self._flags = fed
-        log.info("program: %d poses given (pieces of %.3g) with tools %s, tool table diameters %s, defined %s", self.stock.nb_poses(),
-                 self._piece(stat), sorted(set(vertex_tools(geom, spindle).tolist())), diameters, self.stock.defined())
+        own = program_tools(geom, text)                        # -1: the tool in the spindle
+        tools = np.where(own < 0, spindle, own)
+        log.info("program: %d poses given (pieces of %.3g inch) with tools %s, tool table diameters %s inch%s, defined %s",
+                 self.stock.nb_poses(), self.settings.piece, sorted(set(tools.tolist())),
+                 {k: round(v, 5) for k, v in diameters.items()}, " (a metric machine)" if self.settings.metric else "",
+                 self.stock.defined())
+        # the moves that take the tool in the spindle (another one there later: given again), and
+        # what there is to say: no Stock, or feeds with a tool that cuts nothing
+        flags = pose_flags(geom.kinds)
+        moves = (flags & sim.SIMPOSE_MOVE) != 0
+        self._spindle_tool = spindle
+        self._spindle_matters = bool((moves & (own < 0)).any())
+        if box is None and not self._loaded:
+            self._tell("no Stock is drawn: the program has no (WORKPIECE,...) comment and the ini file no [CUT_SIMULATOR] STOCK_BOX",
+                       "no-stock")
+        else:
+            feeds = moves & ((flags & sim.SIMPOSE_RAPID) == 0)
+            blunt = [n for n in sorted(set(tools[feeds].tolist()))
+                     if not (float(diameters.get(n, self.settings.default_diameter) or 0.0) > 0 or self.images.image(n))]
+            if 0 in blunt and (feeds & (own < 0)).any():       # not after a T0 M6: the program says so itself
+                self._tell("the program's moves before its first tool change cut nothing: no tool is in the spindle"
+                           if any(recorded) or text is not None else
+                           "the program cuts nothing: it changes no tool and none is in the spindle", ("no-tool", path))
+            named = [n for n in blunt if n]
+            if named:
+                self._tell("tool%s %s cut%s nothing: no diameter in the tool table and no tool image"
+                           % ("s" if len(named) > 1 else "", ", ".join(str(n) for n in named), "" if len(named) > 1 else "s"),
+                           ("blunt", path, tuple(named)))
         if self.settings.follow and self._run_on(stat):
             log.info("a run is on: following it")
             self._start_run(stat)
@@ -795,16 +1124,6 @@ class StockPart(glcanon_scene.Part):
         else:
             self.stock.cut_all()
             log.info("cut all")
-
-    def _piece(self, stat):
-        """The longest piece of a move: STOCK_PIECE, else 0.05 inch in the machine's units."""
-        if self.settings.piece is not None:
-            try:
-                return float(self.settings.piece)
-            except ValueError:
-                log.error("[KMOTION] STOCK_PIECE is not a number: %r", self.settings.piece)
-        lu = getattr(stat, "linear_units", 0) or 0
-        return 0.05 * (25.4 * lu if lu else 1.0)
 
     @staticmethod
     def _motion_pending(stat):
@@ -838,6 +1157,7 @@ class StockPart(glcanon_scene.Part):
 
     def _start_run(self, stat=None):
         self._running = True
+        self._ran = True
         self._eof = False
         self._done = 0
         self._frontier = (0, 0.0)
@@ -883,29 +1203,30 @@ class StockPart(glcanon_scene.Part):
         segments, fraction = self._frontier
         return min(self._clear_from, segments), segments, fraction
 
-    def _tolerance(self, stat):
-        # TOOL_ON_PATH_TOL in the machine's units (stat.linear_units: machine units per mm)
-        lu = getattr(stat, "linear_units", 0) or 0
-        return TOOL_ON_PATH_TOL_INCH * (25.4 * lu if lu else 1.0)
+    def _tip(self, stat):
+        """The tool tip by the status, in inches as the path's poses are; None for a status without it."""
+        try:
+            pos, off, k = stat.actual_position, stat.tool_offset, self.settings.scale
+            return np.array([(pos[0] - off[0]) * k, (pos[1] - off[1]) * k, (pos[2] - off[2]) * k], dtype=np.float32)
+        except (AttributeError, TypeError, IndexError):
+            return None
 
     def _tool_on_line(self, stat, ml):
         """Whether the tool tip stands on one of the pieces of line ml (within the tolerance)."""
-        try:
-            pos, off = stat.actual_position, stat.tool_offset
-            tip = np.array([pos[0] - off[0], pos[1] - off[1], pos[2] - off[2]], dtype=np.float32)
-        except (AttributeError, TypeError, IndexError):
+        tip = self._tip(stat)
+        if tip is None:
             return False
         idx = np.nonzero(self._lines == ml)[0]
         if not len(idx):
             return False
         lo, hi = max(int(idx[0]) - 1, 0), int(idx[-1])
         if hi <= lo:
-            return float(np.linalg.norm(self._tips[hi] - tip)) <= self._tolerance(stat)
+            return float(np.linalg.norm(self._tips[hi] - tip)) <= TOOL_ON_PATH_TOL_INCH
         a, b = self._tips[lo:hi], self._tips[lo + 1:hi + 1]
         ab = b - a
         ab2 = np.einsum("ij,ij->i", ab, ab)
         t = np.clip(np.einsum("ij,ij->i", tip - a, ab) / np.where(ab2 > 0, ab2, 1), 0, 1)
-        return float(np.linalg.norm(a + ab * t[:, None] - tip, axis=1).min()) <= self._tolerance(stat)
+        return float(np.linalg.norm(a + ab * t[:, None] - tip, axis=1).min()) <= TOOL_ON_PATH_TOL_INCH
 
     def _progress(self, stat):
         """How far the run has come, from the status: (poses, frontier).  poses: how many poses the
@@ -939,11 +1260,8 @@ class StockPart(glcanon_scene.Part):
             last += 1
         count = first                                          # the lines before are done ...
         front = max(front, (max(first - 1, 0), 0.0))           # ... and the path up to this line's start
-        try:
-            pos = stat.actual_position
-            off = stat.tool_offset
-            tip = np.array([pos[0] - off[0], pos[1] - off[1], pos[2] - off[2]], dtype=np.float32)
-        except (AttributeError, TypeError, IndexError):
+        tip = self._tip(stat)
+        if tip is None:
             return max(done, count), front
         # the pieces of the line: from the vertex before its first one to its last
         found = False
@@ -957,11 +1275,11 @@ class StockPart(glcanon_scene.Part):
             near = a + ab * t[:, None]
             dist = np.linalg.norm(near - tip, axis=1)
             k = int(np.argmin(dist))
-            if dist[k] <= self._tolerance(stat):
+            if dist[k] <= TOOL_ON_PATH_TOL_INCH:
                 count = lo + k + 2                             # the piece the tool is on is done
                 front = max(front, (lo + k, float(t[k])))      # the path is executed as far as the tool
                 found = True
-        elif np.linalg.norm(self._tips[first] - tip) <= self._tolerance(stat):
+        elif np.linalg.norm(self._tips[first] - tip) <= TOOL_ON_PATH_TOL_INCH:
             count = first + 1
             found = True
         # the status's executing line trails the tool (about a second here, with the planner's
@@ -977,7 +1295,7 @@ class StockPart(glcanon_scene.Part):
             t = np.clip(np.einsum("ij,ij->i", tip - a, ab) / np.where(ab2 > 0, ab2, 1), 0, 1)
             dist = np.linalg.norm(a + ab * t[:, None] - tip, axis=1)
             k = int(np.argmin(dist))
-            if dist[k] <= self._tolerance(stat):
+            if dist[k] <= TOOL_ON_PATH_TOL_INCH:
                 count = max(count, lo + k + 2)
                 front = max(front, (lo + k, float(t[k])))
         return max(done, min(count, n)), front
@@ -1006,6 +1324,12 @@ class StockPart(glcanon_scene.Part):
             return False
         told = False
         running = self._run_on(stat)
+        if running and not self._running and self._canon is not None and self._spindle_changed(stat):
+            # the run begins with another tool in the spindle than the program was given with
+            log.info("run started with tool %s in the spindle (%d when the program was given): given again",
+                     getattr(stat, "tool_in_spindle", "?"), self._spindle_tool)
+            self.load_program(self._canon, stat, again=True)   # ... which starts the run and follows it
+            return True
         if running and not self._running:
             self._start_run(stat)
             log.info("run started (the status still at line %s): the Stock is uncut again", getattr(stat, "motion_line", "?"))
@@ -1043,7 +1367,22 @@ class StockPart(glcanon_scene.Part):
         if self._ticks % 10 == 0 and self.images.changed():
             told = self.refeed("the tool table or the tool images table changed") or told
         if self._stat is not None:
+            # another tool put in the spindle while the program waits (an MDI M6): what it cuts
+            # before its first tool change is cut with that one.  After a run the Stock stays as the
+            # run left it, and the next start gives the program again (_follow)
+            if (self._canon is not None and not self._running and not self._ran and not self._run_on(self._stat)
+                    and self._spindle_changed(self._stat)):
+                log.info("tool %s in the spindle (%d when the program was given): given again",
+                         getattr(self._stat, "tool_in_spindle", "?"), self._spindle_tool)
+                self.load_program(self._canon, self._stat, again=True)
+                told = True
             told = self._follow(self._stat) or told
+        while self._notices and self.notify is not None:
+            message = self._notices.pop(0)
+            try:
+                self.notify(message)
+            except Exception:
+                log.exception("the notice %r", message)
         busy = self.stock.busy()
         pending = self.stock.pending() > 0                     # meshes handed over since the last frame
         if self._was_busy and not busy:
@@ -1157,6 +1496,7 @@ class StockPart(glcanon_scene.Part):
         """The program and the run as the frame has them.  draw() does this, and so does
         DonePathPart's: with the Stock hidden by its toggle the run is still followed."""
         self._stat = ctx.stat
+        self._units(ctx.stat)
         if ctx.canon is not self._canon:
             self.load_program(ctx.canon, ctx.stat)
         self._follow(ctx.stat)

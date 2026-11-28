@@ -95,6 +95,22 @@ def main():
     print("  line 7 ends at drawn Z %.4f, tip Z %.4f, with a length offset of %.2f in force" % (pos[i][2], tip[i][2], geom.tool_offset_at(i)[2]))
     check(abs(tip[i][2] - (-1.25)) < 1e-4, "the tool tip is where the program says (Z -1.25): the preview draws the tip")
 
+    # the tool table's diameters, from the preview's own table as this LinuxCNC keeps it (a list of the
+    # status's entries, or {tool number: Tool} since November 2026)
+    import rs274.interpret
+
+    class TableStat:
+        tool_table = tuple(TOOLS) + (Tool(7, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0.125, 0, 0, 0),)
+        tool_in_spindle = 0
+    own = rs274.interpret.StatMixin(TableStat(), 0)
+    check(kmotion_stock.table_diameters(own) == {1: 0.25, 7: 0.125},
+          "the tool table's diameters from the preview's own table, a %s here: %s" % (type(own.tools).__name__, kmotion_stock.table_diameters(own)))
+    own.change_tool(7)
+    check(kmotion_stock.table_diameters(own) == {1: 0.25, 7: 0.125}, "... and after a tool change in the preview")
+    check(kmotion_stock.table_diameters(type("C", (), {"tools": {1: TOOLS[1]}})()) == {1: 0.25}
+          and kmotion_stock.table_diameters(type("C", (), {"tools": [(-1, 0.0), TOOLS[1]]})()) == {1: 0.25}
+          and kmotion_stock.table_diameters(object()) == {}, "both forms read: by tool number, and a list with a bare tuple for the empty spindle")
+
     box = kmotion_stock.stock_box(canon, type("S", (), {"box": None})())
     check(box is not None and np.allclose(box[0], (0, 0, -2)) and np.allclose(box[1], (9, 6, -1)), "the Stock box from the WORKPIECE comment: %s" % (box,))
 
@@ -286,6 +302,184 @@ def main():
           "the preview's outline and the comment's params follow")
     check(abs(wp[1].machine_points.max() - 1.0) < 1e-9, "a comment that says UNITS=INCH is left alone")
     part2.stock.wait_idle(60000)
+    check(part.settings.scale == 1.0 and not part.settings.metric, "an inch machine by its status: the ini file's lengths are inches as given")
+
+    # a metric machine.  The preview's scene is in inches there too (LinuxCNC's internal unit), so what
+    # the ini file, the tool table and the status give in mm is brought to inches: the demo's path as
+    # the preview has it, without its WORKPIECE comment, in the ini file's box
+    class MetricIni:
+        def find(self, section, key):
+            return {("CUT_SIMULATOR", "STOCK_RESOLUTION"): "0.254", ("CUT_SIMULATOR", "STOCK_DEFAULT_DIAMETER"): "6.35",
+                    ("CUT_SIMULATOR", "STOCK_BOX"): "0 0 -50.8 228.6 152.4 -25.4", ("CUT_SIMULATOR", "STOCK_PIECE"): "2.54",
+                    ("TRAJ", "LINEAR_UNITS"): "mm", ("TRAJ", "COORDINATES"): "XYZ"}.get((section, key))
+    ms = kmotion_stock.Settings(MetricIni(), td)
+    check(ms.metric and abs(ms.resolution - 0.01) < 1e-9 and abs(ms.default_diameter - 0.25) < 1e-9 and abs(ms.piece - 0.1) < 1e-9
+          and np.allclose(ms.box, ((0, 0, -2), (9, 6, -1))),
+          "[TRAJ] LINEAR_UNITS = mm: the ini file's box, resolution, default diameter and piece length, given in mm, are taken as inches (box %s)"
+          % (tuple(tuple(round(v, 3) for v in c) for c in ms.box),))
+    mm_tools = [EMPTY, TOOLS[1]._replace(diameter=6.35, zoffset=12.7)]
+    d = kmotion_stock.table_diameters(type("C", (), {"tools": mm_tools})(), ms.scale)
+    check(list(d) == [1] and abs(d[1] - 0.25) < 1e-9, "the tool table's diameters, mm there, likewise: %s" % d)
+
+    class MetricCanon:
+        program_geometry, workpieces, tools = canon.program_geometry, [], mm_tools
+
+    class MetricStat(Stat):
+        linear_units = 1.0                              # machine units per mm
+    mstat = MetricStat()
+    mpart = kmotion_stock.StockPart(ms)
+    mpart.load_program(MetricCanon(), mstat)
+    check(mpart.stock.wait_idle(180000) and abs((block - mpart.stock.stats()["volume"][2]) - expect) < 0.04 * expect,
+          "the program cut in the ini file's box with the default diameter: %.4f cubic inch of %.4f"
+          % (block - mpart.stock.stats()["volume"][2], expect))
+    mstat.task_mode, mstat.interp_state, mstat.queue, mstat.motion_line = 2, 2, 10, 8
+    mstat.actual_position = (4.5 * 25.4, 3.0 * 25.4, (-1.25 + 0.5) * 25.4, 0, 0, 0, 0, 0, 0)
+    mstat.tool_offset = (0, 0, 0.5 * 25.4, 0, 0, 0, 0, 0, 0)
+    mpart._follow(mstat)
+    end = mpart.frontier_point()
+    check(mpart._running and end is not None and np.allclose(end, (4.5, 3.0, -1.25), atol=1e-3)
+          and abs(mpart._tips[mpart._done - 1][0] - 4.5) <= 0.11,
+          "a run followed with the status's position in mm: the executed path ends at the tool (%s inch for X 114.3 Y 76.2 mm)"
+          % (None if end is None else end.round(3),))
+    mpart.stock.wait_idle(180000)
+    st = mpart.stock.stats()
+    check(st["applied"] == mpart._done and 0.22 < block - st["volume"][2] < 0.34,
+          "... and half of the first slot is cut (%.4f cubic inch)" % (block - st["volume"][2]))
+    wrong = kmotion_stock.StockPart(kmotion_stock.Settings(Ini(), td))     # an ini file that does not say mm
+    wrong._canon = object()
+    wrong._units(MetricStat())
+    check(wrong.settings.metric and abs(wrong.settings.default_diameter - 0.25 / 25.4) < 1e-9
+          and abs(wrong.settings.resolution - 0.01 / 25.4) < 1e-9 and wrong._canon is None,
+          "an ini file without the unit: the status says mm, the lengths follow and the program is given again")
+
+    # a machine whose M6 is remapped to a program of its own that does not tell the preview
+    # (gmoccapy's change_g43.ngc): the preview records no tool change, and the program's text is read
+    tc = os.path.join(td, "tools.ngc")
+    with open(tc, "w") as f:
+        f.write("(tool changes as a program's text has them)\n"                  # 1
+                "#<toolno> = 2\n"                                                 # 2
+                "N10 G21 (not T5 M6: a comment)\n"                                # 3
+                "N20 T1 M6 G43 H1\n"                                              # 4
+                "G0 X0 Y0\n"                                                      # 5
+                "G1 X10 F100\n"                                                   # 6
+                "o<slot> sub\n"                                                   # 7
+                "  T9 M6\n"                                                       # 8
+                "  G1 X1\n"                                                       # 9
+                "o<slot> endsub\n"                                                # 10
+                "N50T#<toolno>M06\n"                                              # 11
+                "G1 X20\n"                                                        # 12
+                "o<slot> call\n"                                                  # 13
+                "m61 q3\n"                                                        # 14
+                "G1 X30\n"                                                        # 15
+                "T[#<toolno>+1] M6\n"                                             # 16
+                "G1 X40 M66 P0 L0\n"                                              # 17
+                "T0 M6\n"                                                         # 18
+                "M2\n")
+    text = kmotion_stock.text_tool_changes(tc)
+    check(text.changes == [(4, 1), (11, 2), (14, 3), (16, -1), (18, 0)] and text.subs == [(7, 10)] and text.calls == [13]
+          and text.in_subs == [8] and text.unknown == [16],
+          "a program's tool changes from its text: M6 with the T word (a number, a parameter set above), M61 Q; %s, the one in a "
+          "subroutine (line %s) and the computed one (line %s) set apart" % (text.changes, text.in_subs, text.unknown))
+    at = text.at([5, 6, 12, 9, 15, 17, 19]).tolist()
+    check(at == [1, 1, 2, 2, 3, -1, 0],
+          "... and the tool at a vertex by its line: %s (the subroutine's move at the line it is called from; -1: not known)" % at)
+
+    class TextGeom:
+        tools, tool_numbers, lines = np.zeros(7, np.int64), [None], np.array([5, 6, 12, 9, 15, 17, 19])
+
+    class ToldGeom(TextGeom):
+        tools, tool_numbers = np.array([0, 1, 1, 1, 1, 1, 1]), [None, 4]
+
+    class EmptiedGeom(TextGeom):
+        tools, tool_numbers = np.array([0, 1, 1, 1, 1, 2, 2]), [None, 4, 0]
+    check(kmotion_stock.vertex_tools(TextGeom, 7, text).tolist() == [1, 1, 2, 2, 3, 7, 0]
+          and kmotion_stock.vertex_tools(TextGeom, 7).tolist() == [7] * 7
+          and kmotion_stock.vertex_tools(ToldGeom, 7, text).tolist() == [7, 4, 4, 4, 4, 4, 4]
+          and kmotion_stock.vertex_tools(EmptiedGeom, 7).tolist() == [7, 4, 4, 4, 4, 0, 0],
+          "the text's tools taken where the preview recorded no change, the preview's own when it did; the tool in the spindle "
+          "where the program has changed none yet or the text's is not known, and none after a T0 M6")
+    check(kmotion_stock.text_tool_changes(os.path.join(td, "none.ngc")) is None, "a program file that cannot be read: no text, no harm")
+
+    class RemapIni:
+        remaps = ["M6  modalgroup=6 prolog=change_prolog ngc=change_g43 epilog=change_epilog"]
+
+        def find(self, section, key):
+            return {("CUT_SIMULATOR", "STOCK_RESOLUTION"): "0.01", ("TRAJ", "COORDINATES"): "XYZ"}.get((section, key))
+
+        def findall(self, section, key):
+            return list(self.remaps) if (section, key) == ("RS274NGC", "REMAP") else []
+
+    class PlainIni(RemapIni):
+        remaps = ["M66 modalgroup=5 ngc=wait", "G88.1 modalgroup=1 ngc=cycle"]
+
+    class M61Ini(RemapIni):
+        remaps = ["M61  modalgroup=6 prolog=settool_prolog ngc=settool_g43 epilog=settool_epilog"]
+    check(kmotion_stock.Settings(RemapIni(), td).m6_remapped and kmotion_stock.Settings(M61Ini(), td).m6_remapped
+          and not kmotion_stock.Settings(PlainIni(), td).m6_remapped and not kmotion_stock.Settings(Ini(), td).m6_remapped,
+          "[RS274NGC] REMAP = M6 (or M61) in the ini file is seen, other remaps and none are not")
+    # the demo as the preview has it here (no tool change recorded), its file the demo itself: T1 M6
+    # at line 5.  No default diameter: a tool cuts by the tool table (T1: 0.25) or not at all
+    rstat = Stat()
+    rstat.file = os.path.join(HERE, "stock-demo.ngc")
+    rstat.tool_in_spindle = 0
+    rpart = kmotion_stock.StockPart(kmotion_stock.Settings(RemapIni(), td))
+    said = []
+    rpart.notify = said.append
+    rpart.load_program(canon, rstat)
+    rpart._stat = rstat
+    rpart.tick()
+    removed = block - rpart.stock.stats()["volume"][2] if rpart.stock.wait_idle(180000) else 0
+    check(abs(removed - expect) < 0.04 * expect and not said and not rpart._spindle_matters,
+          "M6 remapped: the program cut with T1 from its text (%.4f cubic inch of %.4f), nothing to say" % (removed, expect))
+    plain = kmotion_stock.StockPart(kmotion_stock.Settings(PlainIni(), td))
+    plain.notify = said.append
+    plain.load_program(canon, rstat)
+    plain._stat = rstat
+    plain.tick()
+    removed = block - plain.stock.stats()["volume"][2] if plain.stock.wait_idle(180000) else -1
+    check(abs(removed) < 1e-6 and len(said) == 1 and "none is in the spindle" in said[0] and plain._spindle_matters,
+          "M6 not remapped, no tool change recorded and no tool in the spindle: nothing cut, and the GUI is told: %s" % said)
+    plain.load_program(canon, rstat, again=True)
+    plain.tick()
+    check(len(said) == 1, "... once")
+    plain.stock.wait_idle(180000)
+    rstat.tool_in_spindle = 1                           # T1 put in the spindle (an MDI M6) while the program waits
+    again = plain.tick()
+    removed = block - plain.stock.stats()["volume"][2] if plain.stock.wait_idle(180000) else 0
+    check(again and plain._spindle_tool == 1 and abs(removed - expect) < 0.04 * expect and len(said) == 1,
+          "a tool put in the spindle while the program waits: the program is given again and cut with it (%.4f cubic inch)" % removed)
+    rstat.task_mode, rstat.interp_state, rstat.queue, rstat.motion_line = 2, 2, 10, 8      # a run ...
+    rstat.actual_position, rstat.tool_offset = (4.5, 3.0, -0.75, 0, 0, 0, 0, 0, 0), (0, 0, 0.5, 0, 0, 0, 0, 0, 0)
+    plain.tick()
+    ran = plain._running and plain._done > 0
+    rstat.task_mode, rstat.interp_state, rstat.queue = 1, 1, 0                             # ... stopped
+    plain.tick()
+    stopped = plain._done
+    rstat.tool_in_spindle = 0                           # the tool taken out afterwards
+    plain.tick()
+    check(ran and not plain._running and plain._done == stopped and plain._spindle_tool == 1,
+          "after a run another tool in the spindle leaves the Stock as the run left it (%d poses cut)" % stopped)
+    rstat.task_mode, rstat.interp_state, rstat.queue = 2, 2, 10                            # the next start
+    plain.tick()
+    check(plain._running and plain._spindle_tool == 0, "... and the next start gives the program again, with the tool then in the spindle")
+    rstat.task_mode, rstat.interp_state, rstat.queue = 1, 1, 0
+    plain.tick()
+    plain.stock.wait_idle(180000)
+
+    class Bare:                                         # the same path, no WORKPIECE comment (and no STOCK_BOX in the ini file)
+        program_geometry, workpieces, tools = canon.program_geometry, [], canon.tools
+    said.clear()
+    bare = kmotion_stock.StockPart(kmotion_stock.Settings(PlainIni(), td))
+    bare.notify = said.append
+    sstat = Stat()
+    sstat.file = "/usr/share/axis/images/axis.ngc"      # as AXIS opens by itself
+    bare.load_program(Bare(), sstat)
+    bare.tick()
+    quiet = list(said)
+    bare.load_program(Bare(), rstat)
+    bare.tick()
+    check(not quiet and len(said) == 1 and "no Stock is drawn" in said[0],
+          "a program with no WORKPIECE comment and no STOCK_BOX: said once (%s), and not about AXIS's own start-up program" % said)
 
     print("check-feed", "passed" if not fails else "FAILED (%d)" % fails)
     return 1 if fails else 0
