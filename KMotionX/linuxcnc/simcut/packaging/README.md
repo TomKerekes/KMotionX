@@ -32,6 +32,11 @@ It installs into `/usr/lib/dynomotion-cut-simulator` and changes nothing else; i
 LinuxCNC installed from a package and with one built from source and run in place alike.
 `sudo apt remove dynomotion-cut-simulator` takes it away again.
 
+apt may end with the notice `Download is performed unsandboxed as root as file ... couldn't be
+accessed by user '_apt'`. That is normal for a package file in your home folder, such as
+Downloads: apt's own user may not read there, so apt reads the file as root. The package is
+installed all the same.
+
 ## Turning it on
 
 Add one line to the `[DISPLAY]` section of your machine's ini file:
