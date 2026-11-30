@@ -19,7 +19,7 @@ in LinuxCNC is changed.
 - A mill or router with `[DISPLAY] GEOMETRY = XYZ` (the default), with or without rotary axes,
   in inches or millimetres.
 - The package of your Debian release and CPU. Its file name says which
-  (`..._0.1.0-1~deb13_amd64.deb`: Debian 13, 64 bit PC); the engine inside is built for that
+  (`..._0.1.1-1.deb13_amd64.deb`: Debian 13, 64 bit PC); the engine inside is built for that
   release's Python (Debian 13: Python 3.13, Debian 12: Python 3.11).
 
 ## Installing
@@ -70,8 +70,13 @@ and in the machine's units (millimetres on a millimetre machine):
 
 ```ini
 [CUT_SIMULATOR]
-STOCK_BOX = 0 0 -1 9 6 0        ; xmin ymin zmin xmax ymax zmax
+; xmin ymin zmin xmax ymax zmax, in the machine's units
+STOCK_BOX = 0 0 -1 9 6 0
 ```
+
+(Version 0.1.0 takes no comment behind a value on its line, as in `STOCK_BOX = 0 0 -1 9 6 0 ; the
+block`: it then says "Cut Simulator not shown: could not convert string to float". Later versions
+do.)
 
 With neither, no Stock is drawn, and a message says so once.
 

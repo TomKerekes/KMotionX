@@ -208,6 +208,9 @@ LINEAR_UNITS = {"mm": 1 / 25.4, "metric": 1 / 25.4, "in": 1.0, "inch": 1.0, "imp
 M6_REMAP = re.compile(r"\s*M0*61?(?:\s|$)", re.IGNORECASE)
 #: the programs AXIS opens by itself when it starts: nothing is said about them (StockPart._tell)
 SPLASH_FILES = ("axis.ngc", "axis_mm.ngc")
+#: a comment behind an ini value on its line ("STOCK_BOX = 0 0 -1 9 6 0   ; the block"): LinuxCNC's
+#: ini reader gives it along with the value (Settings)
+INI_COMMENT = re.compile(r"(?:^|\s)\s*[;#].*$")
 
 
 def inches_per_unit(stat, default=1.0):
@@ -225,14 +228,19 @@ class Settings:
     """The keys of the ini file that concern the Stock, in [CUT_SIMULATOR] or [KMOTION] (README.md).
     The lengths among them are given in the machine's units: given_box, given_resolution,
     given_default_diameter and given_piece keep them so, and box, resolution, default_diameter and
-    piece are the same in inches, as the preview and the engine count (set_scale)."""
+    piece are the same in inches, as the preview and the engine count (set_scale).  A comment
+    behind a value on its line is not the value's (INI_COMMENT); a value that cannot be taken is
+    left at its default and said in problems (the StockPart gives them to the GUI's messages)."""
 
     def __init__(self, ini, ini_dir):
         self.ini_dir = ini_dir
+        self.problems = []
 
         def get(key, default=None):
             for section in INI_SECTIONS:
                 v = ini.find(section, key)
+                if v is not None:
+                    v = INI_COMMENT.sub("", v).strip()
                 if v not in (None, ""):
                     return v
             return default
@@ -243,16 +251,30 @@ class Settings:
                 return None
             return os.path.normpath(os.path.join(ini_dir, os.path.expanduser(v)))
 
+        def number(key, default):
+            v = get(key)
+            if v is None:
+                return default
+            try:
+                return float(v)
+            except ValueError:
+                self.problems.append("%s in the ini file is not a number: %r" % (key, v))
+                return default
+
         self.enabled = get("STOCK", "1").strip() not in ("0", "no", "off")
-        self.given_resolution = float(get("STOCK_RESOLUTION", "0"))
+        self.given_resolution = number("STOCK_RESOLUTION", 0.0)
         box = get("STOCK_BOX")
         self.given_box = None
         if box:
-            vals = [float(v) for v in box.replace(",", " ").split()]
+            try:
+                vals = [float(v) for v in box.replace(",", " ").split()]
+            except ValueError:
+                vals = []
             if len(vals) == 6:
                 self.given_box = (tuple(vals[:3]), tuple(vals[3:]))
             else:
-                log.error("STOCK_BOX needs six numbers (xmin ymin zmin xmax ymax zmax), not %r", box)
+                self.problems.append("STOCK_BOX in the ini file needs six numbers (xmin ymin zmin xmax ymax zmax), "
+                                     "not %r" % box)
         self.stock_file = path("STOCK_FILE")
         self.follow = get("STOCK_FOLLOW", "1").strip() not in ("0", "no", "off")
         self.tool_images = path("TOOL_IMAGES")
@@ -270,17 +292,11 @@ class Settings:
         self.tool_image_dir = path("TOOL_IMAGE_DIR") or (
             self.tool_image_library if os.access(self.tool_image_library, os.W_OK)
             else os.path.join(ini_dir, "ToolImages"))
-        self.line_width = float(get("STOCK_LINE_WIDTH", "1.5"))
-        self.given_default_diameter = float(get("STOCK_DEFAULT_DIAMETER", "0"))
+        self.line_width = number("STOCK_LINE_WIDTH", 1.5)
+        self.given_default_diameter = number("STOCK_DEFAULT_DIAMETER", 0.0)
         self.tool_shape = get("STOCK_TOOL_SHAPE", "1").strip() not in ("0", "no", "off")
         self.done_path = get("STOCK_DONE_PATH", "1").strip() not in ("0", "no", "off")
-        self.given_piece = None                              # None: 0.05 inch
-        piece = get("STOCK_PIECE")
-        if piece is not None:
-            try:
-                self.given_piece = float(piece)
-            except ValueError:
-                log.error("STOCK_PIECE is not a number: %r", piece)
+        self.given_piece = number("STOCK_PIECE", None)       # None: 0.05 inch
         coords = (ini.find("TRAJ", "COORDINATES") or "XYZ").upper()
         self.rotary = any(a in coords for a in "ABC")
         geometry = (ini.find("DISPLAY", "GEOMETRY") or "XYZ").upper().replace(" ", "")
@@ -940,6 +956,8 @@ class StockPart(glcanon_scene.Part):
         self._notices = []                                     # waiting for tick() to give them
         self._told = set()                                     # said already
         self._hush = False                                     # the program is one AXIS opened by itself
+        for problem in getattr(settings, "problems", ()):      # what the ini file has wrong
+            self._tell(problem)
         self._loaded = False
         if settings.stock_file:
             err, lo, hi, res = self.stock.load(settings.stock_file)
@@ -977,8 +995,9 @@ class StockPart(glcanon_scene.Part):
 
     def _tell(self, message, key=None):
         """Something the user should know about the program loaded (it has no Stock, a tool cuts
-        nothing): logged, and given once to the GUI's own messages (notify, from tick(): not from
-        inside a frame's drawing).  Nothing is said about the program AXIS opens by itself."""
+        nothing) or the ini file (a value that cannot be taken): logged, and given once to the GUI's
+        own messages (notify, from tick(): not from inside a frame's drawing).  Nothing is said about
+        the program AXIS opens by itself."""
         log.warning("%s", message)
         key = key or message
         if self._hush or key in self._told or len(self._notices) >= 20:

@@ -64,6 +64,8 @@ def main():
     import kmotion_stock
     tool = a.tool if a.tool > 0 and a.table else None
     dlg = gmoccapy_stock.CreateToolDialog(None, a.images, tool, table_tool_defaults(a.table, a.tool, a.mm), a.mm)
+    if tool:
+        dlg.assign.set_label("Use it for tool %d" % tool)      # asked for by number here: no table to select it in
     while True:
         if dlg.run() != Gtk.ResponseType.OK:
             break

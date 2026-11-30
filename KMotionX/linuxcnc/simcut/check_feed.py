@@ -317,6 +317,29 @@ def main():
           and np.allclose(ms.box, ((0, 0, -2), (9, 6, -1))),
           "[TRAJ] LINEAR_UNITS = mm: the ini file's box, resolution, default diameter and piece length, given in mm, are taken as inches (box %s)"
           % (tuple(tuple(round(v, 3) for v in c) for c in ms.box),))
+    # a comment behind a value on its line comes with the value from LinuxCNC's ini reader; a value
+    # that is no number leaves its default and is said, and the Stock is installed all the same
+    class CommentIni:
+        def find(self, section, key):
+            return {("CUT_SIMULATOR", "STOCK_BOX"): "0 0 -50.8 228.6 152.4 -25.4        ; xmin ymin zmin xmax ymax zmax",
+                    ("CUT_SIMULATOR", "STOCK_RESOLUTION"): "0.254 # the lattice", ("CUT_SIMULATOR", "STOCK_FOLLOW"): "0\t; the finished part",
+                    ("CUT_SIMULATOR", "STOCK_FILE"): "; none", ("CUT_SIMULATOR", "TOOL_IMAGES"): "my#1 images.txt ; by tool number",
+                    ("TRAJ", "LINEAR_UNITS"): "mm", ("TRAJ", "COORDINATES"): "XYZ"}.get((section, key))
+    cs = kmotion_stock.Settings(CommentIni(), td)
+    check(np.allclose(cs.box, ((0, 0, -2), (9, 6, -1))) and abs(cs.resolution - 0.01) < 1e-9 and not cs.follow
+          and cs.stock_file is None and cs.tool_images == os.path.join(td, "my#1 images.txt") and not cs.problems,
+          "a comment behind an ini value (; or #) is not the value's: box %s, images %r" % (cs.given_box, cs.tool_images))
+
+    class WrongIni:
+        def find(self, section, key):
+            return {("CUT_SIMULATOR", "STOCK_BOX"): "0 0 -1 9 6", ("CUT_SIMULATOR", "STOCK_RESOLUTION"): "fine",
+                    ("CUT_SIMULATOR", "STOCK_PIECE"): "0,05", ("TRAJ", "COORDINATES"): "XYZ"}.get((section, key))
+    ws = kmotion_stock.Settings(WrongIni(), td)
+    wpart = kmotion_stock.StockPart(ws)
+    check(ws.given_box is None and ws.given_resolution == 0 and ws.given_piece is None and len(ws.problems) == 3
+          and len(wpart._notices) == 3 and "STOCK_BOX" in wpart._notices[0] + wpart._notices[1] + wpart._notices[2],
+          "ini values that cannot be taken stay at their defaults and are said: %s" % "; ".join(ws.problems))
+
     mm_tools = [EMPTY, TOOLS[1]._replace(diameter=6.35, zoffset=12.7)]
     d = kmotion_stock.table_diameters(type("C", (), {"tools": mm_tools})(), ms.scale)
     check(list(d) == [1] and abs(d[1] - 0.25) < 1e-9, "the tool table's diameters, mm there, likewise: %s" % d)

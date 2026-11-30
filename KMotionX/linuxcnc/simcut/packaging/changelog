@@ -1,3 +1,17 @@
+dynomotion-cut-simulator (0.1.1-1) unstable; urgency=medium
+
+  * A comment behind a setting on its line in the ini file
+    ("STOCK_BOX = 0 0 -1 9 6 0 ; the block") is no longer taken as part of
+    the value: with one, 0.1.0 said "Cut Simulator not shown: could not
+    convert string to float" and stayed out.
+  * A setting that is no number is said in a message and left at its
+    default; the Cut Simulator starts all the same.
+  * AXIS: the Create tool dialog says "Use it for tool N".
+  * The guide: apt's "unsandboxed as root" notice, and the block example
+    with its comment on a line of its own.
+
+ -- Dynomotion <support@dynomotion.com>  Sun, 29 Nov 2026 15:34:03 -0800
+
 dynomotion-cut-simulator (0.1.0-1) unstable; urgency=medium
 
   * First package: the Stock of KMotionX/linuxcnc/simcut on its own, for
