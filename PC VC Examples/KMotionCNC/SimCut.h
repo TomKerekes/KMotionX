@@ -17,15 +17,16 @@
 // The tool is a shape of revolution (radius as a function of the height
 // above the tool tip).  Each pose of the tool path tells, besides where the
 // tool tip is, which way the tool points (from its tip toward the spindle).
-// A tool that stands upright, along +Z, is cut with exactly where it moves
-// at one height or straight up and down.  In any other move it is cut as
-// it stands at positions along the move, no farther apart than the lines of
-// the lattice.  A tool that is tilted (4 and 5 axis work) is cut as it
-// stands at positions along every move, turning evenly from the direction
-// of the pose before to the one of the pose: so close to one another that
-// what it leaves standing between two of them is less than the lattice
-// shows (as close as the lines of the lattice where the tool moves along
-// its axis or turns, farther apart where its round side leads).
+// A tool that stands upright, along +Z, is cut with exactly along every
+// straight move: at one height, straight up or down, or on a slope (the
+// tool is a stack of cylinders and pieces of cones, and what each of them
+// sweeps along a straight move is found in closed form).  A tool that is
+// tilted (4 and 5 axis work) is cut as it stands at positions along every
+// move, turning evenly from the direction of the pose before to the one of
+// the pose: so close to one another that what it leaves standing between
+// two of them is less than the lattice shows (as close as the lines of the
+// lattice where the tool moves along its axis or turns, farther apart where
+// its round side leads).
 //
 // The lines are only kept where something was cut (every other line is
 // uncut), so the memory goes with what is cut and not with the size of the
