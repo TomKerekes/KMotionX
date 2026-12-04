@@ -19,7 +19,7 @@ in LinuxCNC is changed.
 - A mill or router with `[DISPLAY] GEOMETRY = XYZ` (the default), with or without rotary axes,
   in inches or millimetres.
 - The package of your Debian release and CPU. Its file name says which
-  (`..._0.1.1-1.deb13_amd64.deb`: Debian 13, 64 bit PC); the engine inside is built for that
+  (`..._0.1.2-1.deb13_amd64.deb`: Debian 13, 64 bit PC); the engine inside is built for that
   release's Python (Debian 13: Python 3.13, Debian 12: Python 3.11).
 
 ## Installing
@@ -86,11 +86,23 @@ two slots and a rapid that crashes into it. On a millimetre machine (`sim/axis/a
 gmoccapy's `sim/gmoccapy/gmoccapy.ini`), LinuxCNC's own `3D_Chips.ngc` is cut from
 `STOCK_BOX = -50 -50 -40 50 50 0`.
 
+A second example, `3D_Chips with stock.ngc` in the same folder, is that 3D Chips program in
+millimetres with a `WORKPIECE` comment (a 100 x 100 x 40 mm block) and two tools: tool 2 cuts
+the surface and tool 3 a slot round the base. Give tool 2 a diameter of 6 and tool 3 one of 20
+in the tool table (the program's `G41 D3` uses it), and with Create tool make tool 2 a ball
+nose and tool 3 a T slot cutter with a Height of 3 mm (the dialog offers 6, which would leave
+only half a millimetre of the block's edge above the slot): the surface gets its scallops, and
+the slot leaves the edge above it standing. The block's top is at Z-50 and the rapids above it
+at Z-40, so with the work offset at zero and tool lengths of up to 40 mm (the sample tool
+table's are) the program runs as it is on LinuxCNC's simulated machines, whose Z travel ends
+at zero; a longer tool stops at the travel limit before anything moves.
+
 ## Tools
 
 A tool cuts as a flat end mill of the diameter in the tool table, unless it has a *tool
 image*: a VRML file of the tool's shape, named at the end of the tool's comment in the tool
-table as `[name.wrl]`.
+table as `[name.wrl]`. Both are read from the tool table file as it is saved, so an edit in
+the tool editor shows in the Stock at once, before LinuxCNC itself has reloaded the table.
 
 - **AXIS**: the `Stock` menu has **Tool image...**, **Remove tool image...** and **Create
   tool...** (an end mill, ball nose, V bit, T slot or dovetail from its sizes), and **Show
@@ -155,3 +167,7 @@ MIT licence, (c) DynoMotion Incorporated. The source is in the KMotionX reposito
 <https://github.com/TomKerekes/KMotionX>, under `KMotionX/linuxcnc/simcut` (the engine:
 `PC VC Examples/KMotionCNC/SimCut.cpp`); `packaging/build-deb.sh` there builds this package for
 the system it is run on.
+
+The example `3D_Chips with stock.ngc` is LinuxCNC's `3D_Chips.ngc`, changed; it is copyright of
+Rab Gordon, Gary Drew and Paul Corner and under the GPL, as its first lines and the package's
+`copyright` file say.

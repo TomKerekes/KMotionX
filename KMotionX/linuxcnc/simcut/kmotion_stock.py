@@ -399,6 +399,30 @@ def read_tool_table_images(file):
     return out
 
 
+def read_tool_table_diameters(file):
+    """{tool number: diameter} from the D words of a LinuxCNC tool table file, in the machine's units."""
+    out = {}
+    if not file:
+        return out
+    try:
+        with open(file, encoding="utf-8", errors="replace") as f:
+            for raw in f:
+                line = raw.partition(";")[0]
+                number = tool_number(line)
+                if number is None:
+                    continue
+                for word in line.split():
+                    if word[:1] in "Dd":
+                        try:
+                            out[number] = float(word[1:])
+                        except ValueError:
+                            pass
+                        break
+    except OSError as e:
+        log.error("tool table: %s", e)
+    return out
+
+
 class ToolImages:
     """Which tool image (KMotionCNC VRML) each tool number has, from two places: the tool table's
     comments ("[name.wrl]" in a tool's comment, which gmoccapy's tool table page edits: the Tool
@@ -406,7 +430,10 @@ class ToolImages:
     one tool a line: the tool number (T1 or 1) and then the file name, which may have blanks.  A name
     without a folder is looked for in image_dir (TOOL_IMAGE_DIR, where new images go) and then in
     library_dir (the images that came with the Stock), when that is another folder.  # starts a
-    comment.  The table's comment wins.  changed() says whether either file has changed since reload()."""
+    comment.  The table's comment wins.  changed() says whether either file has changed since reload().
+    The table's diameters are read along with the images (diameters()): the file is what the user last
+    saved, while LinuxCNC's status keeps the table as last loaded (AXIS: File > Reload Tool Table; its
+    tool editor saves the file and no more), so the Stock cuts with the file's."""
 
     def __init__(self, file, image_dir, tool_table=None, library_dir=None):
         self.file = file
@@ -418,6 +445,10 @@ class ToolImages:
         self._missing = set()
         self._mtimes = None
         self.reload()
+
+    def diameters(self, scale=1.0):
+        """{tool number: diameter} as the tool table file has it now, times scale (machine units to inches)."""
+        return {n: d * scale for n, d in self.table_diameters.items()}
 
     @staticmethod
     def _mtime(path):
@@ -433,6 +464,7 @@ class ToolImages:
         self._mtimes = (self._mtime(self.file), self._mtime(self.tool_table))
         self._missing = set()
         self.from_table = read_tool_table_images(self.tool_table)
+        self.table_diameters = read_tool_table_diameters(self.tool_table)
         self.by_number = {}
         if not self.file:
             return
@@ -1097,7 +1129,10 @@ class StockPart(glcanon_scene.Part):
                            "machine, and the preview is not told of a tool change" % ", ".join(str(n) for n in text.in_subs[:5]),
                            ("in-subs", path))
         self._define(box)
+        # the diameters: the status's table as the preview has it, and over it the tool table file as it
+        # is now (an edit in AXIS's tool editor reaches the status only at File > Reload Tool Table)
         diameters = table_diameters(canon, self.settings.scale)
+        diameters.update(self.images.diameters(self.settings.scale))
         try:
             fed = program_poses(geom, self.stock, self.images, diameters, self.settings.default_diameter,
                                 self.settings.piece, spindle, text)

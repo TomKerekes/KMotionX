@@ -1,3 +1,26 @@
+dynomotion-cut-simulator (0.1.2-1) unstable; urgency=medium
+
+  * The engine cuts an upright tool that travels on a slope as an exact
+    sweep.  It used to press the tool in once per lattice step along such
+    a move, so a flat end mill on 3D work (3D Chips) showed fine arcs and
+    terraces all over the slopes; now the surface is the tool's true sweep
+    (within a few thousandths of a millimetre on a 0.18 mm lattice, where
+    it was off by a tenth), and the cut takes about half the time.
+  * A diameter edited in the tool table takes effect as soon as the table
+    is saved.  AXIS's tool editor saves the file but LinuxCNC keeps the
+    table as last loaded, and the Stock took its diameters from there: an
+    edit showed only after File > Reload Tool Table, or a restart.  The
+    diameters now come from the table file, as the tool images do.
+  * A second example, "3D_Chips with stock.ngc": LinuxCNC's 3D Chips in
+    millimetres with a WORKPIECE comment and two tools, for trying Create
+    tool (a ball nose and a T slot cutter).  Its block's top is at Z-50
+    and its rapids at Z-40, so with the work offset at zero and tool
+    lengths of up to 40 mm it runs as it is on LinuxCNC's simulated
+    machines, whose Z travel ends at zero.  It is under the GPL of its
+    authors; the copyright file and the guide say so.
+
+ -- Dynomotion <support@dynomotion.com>  Fri, 04 Dec 2026 11:24:14 -0800
+
 dynomotion-cut-simulator (0.1.1-1) unstable; urgency=medium
 
   * A comment behind a setting on its line in the ini file

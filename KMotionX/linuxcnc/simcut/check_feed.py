@@ -110,6 +110,22 @@ def main():
     check(kmotion_stock.table_diameters(type("C", (), {"tools": {1: TOOLS[1]}})()) == {1: 0.25}
           and kmotion_stock.table_diameters(type("C", (), {"tools": [(-1, 0.0), TOOLS[1]]})()) == {1: 0.25}
           and kmotion_stock.table_diameters(object()) == {}, "both forms read: by tool number, and a list with a bare tuple for the empty spindle")
+    # ... and from the tool table file's D words, which win over the status's: the file is what the user
+    # last saved, the status has the table as last loaded (AXIS's tool editor saves and no more)
+    tdir = tempfile.mkdtemp(prefix="stock-table-")
+    tfile = os.path.join(tdir, "tool.tbl")
+    with open(tfile, "w") as f:
+        f.write("T1 P1 D0.25 Z0.5 ;1/4 end mill\nT7 P7 D0.125 ;[v60.wrl]\nT9 P9 Z1 ;no diameter\n")
+    timages = kmotion_stock.ToolImages(None, HERE, tool_table=tfile)
+    check(timages.diameters() == {1: 0.25, 7: 0.125} and timages.diameters(2.0) == {1: 0.5, 7: 0.25}
+          and timages.from_table == {7: "v60.wrl"}, "the tool table file's D words, and scaled: %s" % timages.diameters())
+    with open(tfile, "w") as f:
+        f.write("T1 P1 D0.5 Z0.5 ;1/2 end mill\n")
+    st = os.stat(tfile)
+    os.utime(tfile, (st.st_mtime + 2, st.st_mtime + 2))        # (a save within the same second would look unchanged)
+    seen = timages.changed()
+    timages.reload()
+    check(seen and timages.diameters() == {1: 0.5} and not timages.from_table, "the file edited: seen, and read again: %s" % timages.diameters())
 
     box = kmotion_stock.stock_box(canon, type("S", (), {"box": None})())
     check(box is not None and np.allclose(box[0], (0, 0, -2)) and np.allclose(box[1], (9, 6, -1)), "the Stock box from the WORKPIECE comment: %s" % (box,))
@@ -454,6 +470,16 @@ def main():
     removed = block - rpart.stock.stats()["volume"][2] if rpart.stock.wait_idle(180000) else 0
     check(abs(removed - expect) < 0.04 * expect and not said and not rpart._spindle_matters,
           "M6 remapped: the program cut with T1 from its text (%.4f cubic inch of %.4f), nothing to say" % (removed, expect))
+    # ... and with a tool table file that says T1 D0.5 (the one edited above): the file's diameter wins
+    # over the status's 0.25, as it does after an edit in AXIS's tool editor
+    class TableIni(RemapIni):
+        def find(self, section, key):
+            return tfile if (section, key) == ("EMCIO", "TOOL_TABLE") else RemapIni.find(self, section, key)
+    fpart = kmotion_stock.StockPart(kmotion_stock.Settings(TableIni(), td))
+    fpart.load_program(canon, rstat)
+    removed = block - fpart.stock.stats()["volume"][2] if fpart.stock.wait_idle(180000) else 0
+    check(1.7 * expect < removed < 2.3 * expect,
+          "the tool table file's diameter (T1 D0.5) wins over the status's (0.25): %.4f cubic inch removed, %.4f with 0.25" % (removed, expect))
     plain = kmotion_stock.StockPart(kmotion_stock.Settings(PlainIni(), td))
     plain.notify = said.append
     plain.load_program(canon, rstat)

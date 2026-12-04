@@ -62,7 +62,7 @@ install -m 644 "$simcut"/pictures/*.png "$lib/pictures/"
 install -m 644 "$KMOTIONX_DIR"/KMotion/Data/ToolImages/*.wrl "$lib/ToolImages/"
 install -m 644 "$here/README.md" "$doc/README.md"
 install -m 644 "$here/copyright" "$doc/copyright"
-install -m 644 "$simcut/stock-demo.ngc" "$doc/examples/"
+install -m 644 "$simcut/stock-demo.ngc" "$simcut/3D_Chips with stock.ngc" "$doc/examples/"
 gzip -9n <"$here/changelog" >"$doc/changelog.Debian.gz"
 chmod 644 "$doc/changelog.Debian.gz"
 

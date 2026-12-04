@@ -9,6 +9,17 @@ Files: *
 Copyright: 2003-2026 DynoMotion Incorporated
 License: Expat
 
+Files: examples/3D_Chips with stock.ngc
+Copyright: Rab Gordon, Gary Drew and Paul Corner
+           2026 DynoMotion Incorporated (the WORKPIECE comment, the second
+           tool and the slot round the base)
+License: GPL
+ LinuxCNC's example nc_files/3D_Chips.ngc, changed.  In its authors' words,
+ kept at the head of the file: "This program is copyright of Rab Gordon,
+ Gary Drew, and Paul Corner.  It is released here under a GPL without
+ warranty to do with as you may."  They name no version of the GNU General
+ Public License; on Debian its text is in /usr/share/common-licenses/GPL.
+
 License: Expat
  Permission is hereby granted, free of charge, to any person obtaining a copy
  of this software and associated documentation files (the "Software"), to deal

@@ -39,8 +39,10 @@ file serves KMotionCNC. `SimCut_LinuxCNC_Handoff.md` beside it describes the eng
   `make check-ui` (the dialogs' and menus' logic). `LINUXCNC_DIR=...` names another LinuxCNC tree.
 - `3D_Chips with stock.ngc` - LinuxCNC's 3D Chips sample with a `WORKPIECE` comment: a 100 x 100
   x 40 mm block cut with T2, a 1/4 inch ball nose, then a slot round its base with T3, a T-slot
-  cutter. `configs/kmotion-sim` opens it at start; its G54 (Z -3 inch) keeps the 60 mm retract
-  and the T-slot's 2 inch length offset under the Z limit.
+  cutter. The block's top is at Z-50 and the rapids at Z-40 (tool tip), so with the work offset
+  at zero and tool lengths of up to 40 mm it runs on LinuxCNC's simulated machines, whose Z
+  travel ends at zero; the spindle goes to the top of the travel (`G53 G0 Z0`) before the tool
+  change only. `configs/kmotion-sim` opens it at start.
 - `stock-demo.ngc` - a 9 x 6 x 1 inch block, two slots and a rapid that crashes into it, cut
   with T1 and its length offset. Every move lies between X-0.5 and 9.5 and Y-0.5 and 6.5, inside
   soft limits of 10. The block's top is at Z-1 and the retracts at Z-0.5, so that a length offset
@@ -159,7 +161,9 @@ keeps LinuxCNC's marker for every tool.
 These are KMotionCNC's VRML tool images, spun about Z by the engine, at scale 1 (as a Tool
 Table Image in KMotionCNC). A tool without an image cuts as a flat end mill of the tool table's
 diameter (`D`); a tool number the table does not have cuts as `STOCK_DEFAULT_DIAMETER`
-(0: nothing).
+(0: nothing). The image name and the diameter are read from the tool table file as it is saved
+(`ToolImages`), not from LinuxCNC's status, which keeps the table as last loaded: an edit in
+AXIS's tool editor is in the file at once and in the status only after File > Reload Tool Table.
 
 ### The tool of a move
 
@@ -170,10 +174,10 @@ The tool of a move is the one the preview's tool changes give it (`program_tools
   the machine is idle and no run has been since the load, else at the next run's start (the
   Stock stays as the run left it until then).
 - After a `T0 M6`, none: nothing is cut.
-- The preview's interpreter records an M6. An M61 - which is how KMotionX's M6 remap
-  (`ngc/kmotion_m6.ngc`) sets the tool - is recorded by LinuxCNC from 10 November 2026 on and
-  with the patch `patches/gcodemodule-m61-tool-change.patch`; without either, the moves after
-  an M61 are cut with the tool of before.
+- The preview's interpreter records an M6. KMotionX's M6 remap (`ngc/kmotion_m6.ngc`) ends in the
+  built-in M6, so its changes are recorded. An M61 is recorded by LinuxCNC from 10 November 2026
+  on and with the patch `patches/gcodemodule-m61-tool-change.patch`; without either, the moves
+  after an M61 are cut with the tool of before.
 - A remap that does not tell the preview of the change - gmoccapy's `change_g43.ngc` returns at
   once in the preview, and its Python glue does not call `CHANGE_TOOL` - leaves the preview
   with no tool change at all. Where the ini file has `[RS274NGC] REMAP = M6 ...` or `M61 ...`
