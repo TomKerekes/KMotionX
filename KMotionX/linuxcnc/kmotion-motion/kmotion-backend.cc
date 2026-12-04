@@ -157,7 +157,8 @@ struct KmBackend::Impl {
     double act_fb[8] = {0, 0, 0, 0, 0, 0, 0, 0};   // poller: the channels' Position, in the actuators' units
     unsigned axis_done = 0;                // poller: AxisDone by axis (bit = LinuxCNC joint)
     std::atomic<unsigned> lines_posted{0}, lines_begun{0};   // line() calls, and the ones the worker took up
-    std::atomic<unsigned> moves_posted{0}, moves_taken{0};   // line/arc/dwell commands posted, and taken from the queue (or dropped by an abort)
+    std::atomic<unsigned> moves_posted{0}, moves_taken{0};   // line/arc/dwell commands posted, and taken up by the planner (or dropped by an abort)
+    bool uncounted = false;                // worker: the move it has taken from the queue is not in moves_taken yet (count_taken)
     std::mutex tmx;                        // traces' own lock: they are written with wmx held, and publish takes smx before wmx
     std::deque<std::string> traces;        // for the log (under tmx)
     void trace(const std::string &t)
@@ -249,6 +250,7 @@ struct KmBackend::Impl {
     double last_tick = 0;
     // board
     bool run_active = false;        // a run is downloaded/executing on the board
+    bool run_ended = false;         // poller: the run ended in the poll under way, after its status read (poller_main)
     double last_poll = 0;
     bool connected = false;
     int connect_serial = 0;         // attempts to connect: the start, then each Machine on while not connected
@@ -503,6 +505,17 @@ static void fail(KmBackend::Impl *d, const char *what, int id = 0)
 }
 
 // ---- worker: planning ----------------------------------------------------------------
+// The move the worker has taken from its queue stops counting as queued (moves_queued) here.
+// Not at the moment it leaves the queue: until begin_move has put its id on the list (a board
+// position read later, at a run's start) no state shows it, and for a poll period or more
+// the move read as done - task ran the M code or M5 behind it before the move
+static void count_taken(KmBackend::Impl *d)
+{
+    if (!d->uncounted) return;
+    d->uncounted = false;
+    d->moves_taken++;
+}
+
 static int begin_move(KmBackend::Impl *d, int id)
 {
     if (d->seglog_new_run.exchange(false)) d->cm->SegLogNewRun();   // LOG_SEGMENTS: a job's log starts here
@@ -547,6 +560,7 @@ static int begin_move(KmBackend::Impl *d, int id)
     }
     int seq = ++d->serial;
     d->ids.push_back(id);
+    count_taken(d);                    // with its id, under the state's lock: a state shows the move as queued or as pending
     d->unflushed = true;
     d->last_move_t = now_s();
     if (!d->cfg.simulate) d->run_active = true;
@@ -1279,6 +1293,7 @@ static void w_poll_board(KmBackend::Impl *d)
                 if (!d->unflushed) {
                     d->finish_upto(d->serial);
                     d->run_active = false;
+                    d->run_ended = true;
                     cm->RearmCoordLaunch();
                 }
             } else if (strcmp(reply, "-1") == 0) {
@@ -1315,6 +1330,7 @@ static void publish(KmBackend::Impl *d)
     else memcpy(s.act_fb, d->act_fb, sizeof s.act_fb);
     s.axis_done = d->axis_done;
     s.lines_begun = d->lines_begun;
+    s.moves_taken = d->moves_taken;
     for (int i = 0; i < 8; i++) s.enabled[i] = d->cfg.simulate ? true : d->enabled[i];
     s.depth = 0;                                  // LinuxCNC moves pending (a multi-turn arc is several sequence numbers)
     for (size_t k = 0; k < d->ids.size(); k++) if (k == 0 || d->ids[k] != d->ids[k - 1]) s.depth++;
@@ -1394,7 +1410,13 @@ static void poller_main(KmBackend::Impl *d)
         }
         if (d->stop) break;
         double t = now_s();
+        d->run_ended = false;
         w_poll_board(d);
+        // a run that ended in this poll ended after the poll's status read: the position is
+        // from before the end (0.006 and 0.031 in short of it on the bench, at 1 in/s), and the
+        // state that reads done is the one task acts on - at a synch it takes the interpreter's
+        // position from it. The board is read once more before that state goes out
+        if (d->run_ended) w_poll_board(d);
         d->last_poll = t;
         publish(d);
         double sleep_s = d->cfg.status_period - (now_s() - t);
@@ -2497,6 +2519,7 @@ static void worker_main(KmBackend::Impl *d)
 {
     d->last_tick = d->last_poll = now_s();
     while (!d->stop) {
+        bool held = false;              // the M code at the head of the queue waits for the moves before it
         // commands
         for (;;) {
             Cmd c;
@@ -2511,8 +2534,8 @@ static void worker_main(KmBackend::Impl *d)
                 if (d->q.empty()) break;
                 c = d->q.front();
                 d->q.pop_front();
-                if (c.kind == Cmd::LINE || c.kind == Cmd::ARC || c.kind == Cmd::DWELL) d->moves_taken++;
             }
+            d->uncounted = c.kind == Cmd::LINE || c.kind == Cmd::ARC || c.kind == Cmd::DWELL;   // see count_taken
             // a threading run ends with the first unsynchronized move after its synchronized
             // lines - G76's pull-out to the drive line, which LinuxCNC runs as a rapid right
             // behind the cut: it joins the run (under the spindle's time base, real time at
@@ -2526,6 +2549,7 @@ static void worker_main(KmBackend::Impl *d)
                 if (c.kind == Cmd::SPINDLE) d->spindle_done++;
                 else if (c.kind == Cmd::JOG_TO) d->jog_written[c.axis]++;
                 else if (c.kind == Cmd::MCODE) { d->mcode_result = 1; d->mcode_done = c.ticket; }
+                count_taken(d);
                 continue;
             }
             bool synced = c.kind == Cmd::LINE && c.sync_pitch > 0;
@@ -2568,9 +2592,25 @@ static void worker_main(KmBackend::Impl *d)
             case Cmd::SPINDLE: w_spindle(d, c); d->spindle_done++; break;
             case Cmd::PROBE: w_probe(d, c); break;
             case Cmd::MCODE: {
-                // a user M code: its action with P and Q (in simulate mode nothing to do)
+                // a user M code: its action with P and Q (in simulate mode nothing to do).
+                // After the moves handed over before it, as KMotionCNC flushes and waits
+                // before an M code's action: what the planner holds goes to the board now and
+                // the M code goes back to the head of the queue until the run is over. Task
+                // waits for motion before it issues an M code, but it decides that on a
+                // status - here the order does not depend on one. An abort ends the wait
+                // (abort() finishes the M codes it finds in the queue)
                 int r = 0;
-                if (!d->cfg.simulate && c.mc >= 100 && c.mc < 200) {
+                if (!d->aborting && !planner_idle(d)) {
+                    w_flush(d);
+                    std::lock_guard<std::mutex> lock(d->qmx);
+                    if (!d->aborting) {         // otherwise abort() may have been through the queue already
+                        d->q.push_front(c);
+                        held = true;
+                        break;
+                    }
+                }
+                if (d->aborting) r = 2;         // it belongs to the program being dropped
+                else if (!d->cfg.simulate && c.mc >= 100 && c.mc < 200) {
                     const double pq[2] = {c.p, c.q};
                     r = w_action(d, d->cfg.mcode[c.mc - 100], c.mc, c.p, [] {}, pq);
                 } else if (!d->cfg.simulate && c.mc == 6) {
@@ -2591,6 +2631,8 @@ static void worker_main(KmBackend::Impl *d)
                 break;
             case Cmd::JOG_TO: if (!d->cfg.simulate) w_jog_to(d, c); d->jog_written[c.axis]++; break;
             }
+            count_taken(d);             // a move that did not get as far as the planner
+            if (held) break;
         }
         // a world jog asked for, nothing else on the planner: the pass runs until the release
         if (!d->cfg.simulate && d->connected && !d->aborting && wj_wanted(d) && planner_idle(d)) w_world_jog(d);
@@ -2644,7 +2686,7 @@ static void worker_main(KmBackend::Impl *d)
             publish(d);
         }
         std::unique_lock<std::mutex> lock(d->qmx);
-        if (d->q.empty()) d->qcv.wait_for(lock, std::chrono::milliseconds(5));
+        if (d->q.empty() || held) d->qcv.wait_for(lock, std::chrono::milliseconds(5));
     }
 }
 
@@ -3096,6 +3138,12 @@ int KmBackend::dwell(double seconds, int id)
 int KmBackend::moves_queued() const
 {
     unsigned p = d->moves_posted, t = d->moves_taken;
+    return p > t ? (int) (p - t) : 0;
+}
+
+int KmBackend::moves_queued(const KmState &s) const
+{
+    unsigned p = d->moves_posted, t = s.moves_taken;
     return p > t ? (int) (p - t) : 0;
 }
 

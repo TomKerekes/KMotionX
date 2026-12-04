@@ -1046,18 +1046,21 @@ static void update_status()
         if (emcmotStatus->probing && m.ks.probe_serial != m.probe_seen) probe_result();
     }
     bool coord_busy = km ? (m.ks.running || m.ks.homing || m.ks.tapping || m.spindle_posted != m.ks.spindle_done || !m.held.empty() ||
-                            (km->has_probe() && emcmotStatus->probing))
+                            km->moves_queued(m.ks) > 0 || (km->has_probe() && emcmotStatus->probing))
                          : (m.active || !m.queue.empty());
     bool inpos = !coord_busy && !any_jog_running();
     SET_MOTION_INPOS_FLAG(inpos ? 1 : 0);
     emcmotStatus->carte_pos_cmd = array_to_pose(m.pos);
     emcmotStatus->carte_pos_fb = emcmotStatus->carte_pos_cmd;
-    // task waits for a depth of 0 before an M5 or an M code: the moves the worker has not
-    // taken up yet count too, read live - the state's depth is a status read old, and the
-    // burst released after the spindle-at-speed wait read 0 for a moment, so the program's
-    // M5 ran with the whole program still to go (and its wait held the final flush: the
-    // board stood a second short of the path's end)
-    int depth = km ? m.ks.depth + (int) m.held.size() + km->moves_queued() : (int) m.queue.size();
+    // task waits for a depth of 0 (and in position, above) before an M5 or an M code: the
+    // moves this state does not show yet count too - the state's depth is a status read old,
+    // and the burst released after the spindle-at-speed wait read 0 for a moment, so the
+    // program's M5 ran with the whole program still to go (and its wait held the final
+    // flush: the board stood a second short of the path's end). Counted against the state,
+    // not live: the live count drops when the worker takes a move from its queue, a poll
+    // period or more before a state shows the move, and in that gap a single move from
+    // standstill read as done - the tool change program and the M5 ran before it
+    int depth = km ? m.ks.depth + (int) m.held.size() + km->moves_queued(m.ks) : (int) m.queue.size();
     for (int s = 0; s < EMCMOT_MAX_SPINDLES; s++) {
         // spindle.N.at-speed (true when nothing drives it) and, for spindle 0, what the board
         // says (SPINDLE_AT_SPEED) in a status read made after its last spindle command
@@ -1546,7 +1549,7 @@ static void release_held()
     if (m.held.empty()) return;
     bool go = spindle_pins_at_speed();
     if (at_speed_source != KM_AT_SPEED_NONE && km->is_board()) {
-        bool idle = !m.ks.running && m.ks.depth == 0 && m.ks.spindle_done == m.spindle_posted &&
+        bool idle = !m.ks.running && m.ks.depth == 0 && km->moves_queued(m.ks) == 0 && m.ks.spindle_done == m.spindle_posted &&
                     m.ks.spindle_at_speed_done == m.spindle_posted;
         if (!idle || !go) m.atspeed_reads = 0;
         else if (m.ks.status_count != m.atspeed_seen) m.atspeed_reads = m.ks.spindle_at_speed ? m.atspeed_reads + 1 : 0;

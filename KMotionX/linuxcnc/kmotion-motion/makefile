@@ -63,6 +63,7 @@ test: build/backend-test
 	./build/backend-test program 2>/dev/null | tail -14
 	./build/backend-test arcs 2>/dev/null | tail -16
 	./build/backend-test abort 2>/dev/null | tail -14
+	./build/backend-test order 2>/dev/null | tail -24
 	./build/backend-test joglimit 2>/dev/null | tail -24
 	./build/backend-test measure 2>/dev/null | tail -12
 	./build/backend-test tap 2>/dev/null | tail -8

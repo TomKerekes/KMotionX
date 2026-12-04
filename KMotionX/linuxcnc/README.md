@@ -251,7 +251,13 @@ installation from scratch, with its scripts.
     code, P and Q to kmotion-motion on a Unix socket (abstract name `kmotion-motion`);
     kmotion-motion carries out `[KMOTION] MCODE_<n>` (the spindle actions' syntax; P and Q go
     to `<var>` and `<var>+1` as floats) through the backend, in order with its other board
-    work, and answers when it is over; an error stops the program. The kmotion-minirouter bench has
+    work, and answers when it is over; an error stops the program. An M code's action (M6's
+    too) comes after the motion in front of it: the backend launches what the planner holds
+    and waits for that run to end first, as KMotionCNC does (`FlushSegments`,
+    `WaitSegmentsFinished`), and an abort ends an M code that is waiting. A move counts as
+    queued until the status shows it running, and a run's end is reported with the position
+    read after it, so task's own wait (in position, queue empty) holds from the hand-over to
+    the end (`backend-test order`, with `KM_BOARD=1` on a board too). The kmotion-minirouter bench has
     `mcodes/M100` and `mcodes/M100.c` (thread 5, P and Q in persist 10 and 11: virtual bit 1027
     on when P is not 0). `KM_BOARD=1 ./build/backend-test io` checks the bits and M100.
   - **M6 on the board**: `[KMOTION] TOOL_CHANGE = PROGRAM_WAIT <thread> <var> <file>` (the same

@@ -251,6 +251,8 @@ struct KmState {
     double act_fb[8];             // board: the actuators' feedback (the channels' Position), in their units
     unsigned axis_done;           // board: bit per axis, the channel has no trajectory (AxisDone) in the last read
     unsigned lines_begun;         // line() moves the planner has taken up (cf. line()'s return value)
+    unsigned moves_taken;         // line, arc and dwell moves the worker has taken up (they are in depth and
+                                  // running from this state on) or dropped at an abort: see moves_queued()
     double current_vel;
     double distance_to_go;
     // board: persist 100-107 as the last status read carried them (PC_COMM, the board's
@@ -287,6 +289,11 @@ public:
     // state's depth is a status read old (up to a poll period), and a burst of moves posted
     // in between must count for task at once, or its next M code runs early
     int moves_queued() const;
+    // the same against a state: the moves posted by now that this state does not show yet.
+    // What a caller adds to the state's depth - the live count drops the moment the worker
+    // takes a move, up to a poll period before a state shows it as pending and running, and
+    // for that long a move just handed over read as done (task ran the M code behind it)
+    int moves_queued(const KmState &s) const;
     // LinuxCNC's SET_TERM_COND (G61/G61.1/G64 P): 1 = exact stop at block ends, 2 = blend;
     // tolerance in machine units, 0 = the planner's own corner tolerance
     void set_path_mode(int term_cond, double tolerance);
@@ -306,7 +313,9 @@ public:
     void spindle(int state, double rpm, const KmSpindleCss *css = nullptr);
     void set_bit(int bit, bool on);              // board: an output bit, in order with the jogs and stops
     // user M code n (100-199): runs mcode[n - 100] with P and Q, in order with the other board
-    // work; the ticket is finished once the action is over (thread-safe, unlike state())
+    // work and after the moves handed over before it: the worker launches what the planner
+    // holds and waits for the run to end first, as KMotionCNC does before an M code's action.
+    // The ticket is finished once the action is over (thread-safe, unlike state())
     int mcode(int n, double p, double q);
     bool mcode_finished(int ticket, int &result);   // result: 0 done, 1 failed (message posted), 2 aborted
     bool has_probe() const;                      // board mode with PROBE_BIT

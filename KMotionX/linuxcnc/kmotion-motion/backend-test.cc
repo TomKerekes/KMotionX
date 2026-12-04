@@ -3,6 +3,9 @@
 //   backend-test          resume-test.ngc's moves: the planner's timing and blending
 //   backend-test arcs     arc directions, planes and multiple turns as LinuxCNC encodes them
 //   backend-test abort    an abort in mid-program, then a move after it
+//   backend-test order    a move reads as pending from its hand-over until it has run (what
+//                         task waits on before an M code or a spindle command), and an M code
+//                         behind a move runs after it; an abort drops the waiting M code
 //   backend-test joglimit a world jog stops where a joint reaches its soft limit: the cut on
 //                         the jog's path that kmotion-motion makes at the jog's start
 //                         (kmotion-joglimit.h), with identity kinematics and with the 3Link
@@ -1203,6 +1206,125 @@ static void scenario_abort(KmBackend &km)
     check(f.messages.empty(), "no messages");
 }
 
+// What task waits on before a spindle command or an M code (motion "done": in position with
+// an empty queue), as kmotion-motion derives it from the state
+static bool motion_pending(KmBackend &km, const KmState &st)
+{
+    return st.running || st.depth + km.moves_queued(st) > 0;
+}
+
+// The order of a program's moves and its M codes. Task hands over a move and, a few ms later,
+// asks whether motion is done before it runs the M code behind it: the answer must be "no"
+// from the moment line() returns until the move has run - not "yes" for the moment in which
+// the worker has taken the move from its queue and the state does not show it yet (on the
+// bench the tool change program and the M5 ran before the move in front of them). And an M
+// code handed over behind a move runs after it: the worker launches the planner's tail and
+// waits for it, as KMotionCNC flushes before an M code's action
+static void scenario_order(KmBackend &km)
+{
+    bool board = km.is_board();
+    const double F = 1.0, Acc = 50, step = board ? 0.1 : 0.02, tol = board ? 0.01 : 1e-4, end_tol = board ? 2e-4 : 1e-6;
+    KmState st;
+    auto now = [] { return std::chrono::steady_clock::now(); };
+    auto since = [&](std::chrono::steady_clock::time_point t) { return std::chrono::duration<double>(now() - t).count(); };
+    if (board) {
+        // the axes on, as LinuxCNC has them before a program (the first Machine on runs the init program)
+        km.machine_on(true);
+        auto t0 = now();
+        do { std::this_thread::sleep_for(std::chrono::milliseconds(20)); km.state(st); }
+        while (since(t0) < 30 && !(since(t0) > 0.5 && st.enabled[0] && st.enabled[1] && st.enabled[2] && !st.running));
+        bool on = st.enabled[0] && st.enabled[1] && st.enabled[2];
+        check(on, "the axes are enabled after Machine on");
+        if (!on) return;
+    }
+    km.state(st);
+    double e[9];
+    memcpy(e, st.pos, sizeof e);
+    const double x0 = e[0];
+
+    // 30 moves from standstill, the state read every 50 us from the hand-over on. The first
+    // state that reads done is the one task acts on, and takes the interpreter's position from
+    // at a synch: it has the move's end (on the board the position is read before the run's
+    // end is asked for, a poll's travel short of it)
+    int idle_reads = 0, idle_moves = 0, late = 0, short_moves = 0;
+    double short_max = 0;
+    for (int k = 0; k < 30; k++) {
+        e[0] = x0 + (k % 2 ? 0 : step);
+        km.line(e, F, Acc, false, 100 + k);
+        auto t0 = now();
+        bool seen_idle = false, arrived = false;
+        double off = -1;
+        while (since(t0) < 3.0) {
+            km.state(st);
+            bool at_end = fabs(st.pos[0] - e[0]) < tol;
+            if (at_end) arrived = true;
+            if (!motion_pending(km, st)) {
+                if (off < 0) off = fabs(st.pos[0] - e[0]);
+                if (at_end) break;
+                idle_reads++;                   // done, and the move has not run
+                seen_idle = true;
+            }
+            std::this_thread::sleep_for(std::chrono::microseconds(50));
+        }
+        if (seen_idle) idle_moves++;
+        if (!arrived) late++;
+        if (off > end_tol) short_moves++;
+        if (off > short_max) short_max = off;
+    }
+    printf("  30 moves from standstill: %d read idle before they had run (%d readings), %d did not arrive;\n"
+           "    the first state that read done was up to %.5f from the move's end (%d moves beyond %.5f)\n",
+           idle_moves, idle_reads, late, short_max, short_moves, end_tol);
+    check(idle_moves == 0, "motion never reads done between a move's hand-over and its end");
+    check(late == 0, "every move arrived");
+    check(short_moves == 0, "the state that reads done has the move's end position");
+
+    // an M code right behind a move
+    e[0] = x0 + 0.3;
+    km.line(e, F, Acc, false, 200);
+    int ticket = km.mcode(100, 0, 0), result = -1;
+    auto t0 = now();
+    while (!km.mcode_finished(ticket, result) && since(t0) < 5.0) std::this_thread::sleep_for(std::chrono::microseconds(200));
+    double t_done = since(t0);
+    km.state(st);
+    printf("  M100 behind a 0.3 in move: finished after %.3f s (result %d) at X%.4f, %.4f from the move's end\n", t_done, result,
+           st.pos[0], fabs(st.pos[0] - e[0]));
+    check(result == 0 && fabs(st.pos[0] - e[0]) < (board ? 0.03 : 1e-3), "the M code ran after the move in front of it");
+    Follower f(km);
+    f.run();
+
+    // an abort while an M code waits for its move: the M code is dropped with the program
+    e[0] = x0 + 1.3;
+    km.line(e, 0.333, Acc, false, 201);
+    ticket = km.mcode(100, 0, 0);
+    result = -1;
+    f.run(f.t + 0.5, true);
+    check(!km.mcode_finished(ticket, result), "an M code behind a 3 s move waits while it runs");
+    km.abort();
+    t0 = now();
+    while (!km.mcode_finished(ticket, result) && since(t0) < 2.0) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    printf("  abort: the waiting M code finished after %.3f s with result %d\n", since(t0), result);
+    check(result == 2, "an abort ends the waiting M code with \"stopped\"");
+    f.run(f.t + 2.0);
+    check(!f.st.running && f.st.depth == 0 && km.moves_queued(f.st) == 0, "idle with an empty queue after the abort");
+    check(fabs(f.st.pos[0] - e[0]) > 0.5, "the move was cut short");
+
+    // with nothing moving an M code runs at once, and the moves after it follow
+    ticket = km.mcode(100, 0, 0);
+    result = -1;
+    t0 = now();
+    while (!km.mcode_finished(ticket, result) && since(t0) < 2.0) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    printf("  M100 with nothing moving: finished after %.3f s with result %d\n", since(t0), result);
+    check(result == 0 && since(t0) < 0.2, "an M code with nothing moving runs at once");
+    memcpy(e, f.st.pos, sizeof e);
+    e[0] = x0;
+    km.line(e, F, Acc, false, 202);
+    f.run(f.t + 0.1, true);
+    f.run();
+    check(fabs(f.st.pos[0] - x0) < (board ? 0.01 : 1e-3), "a move after it runs and ends at its target");
+    check(f.messages.empty(), "no messages");
+    if (board) km.machine_on(false);        // the axes off again
+}
+
 // the 3 Link's tap path as the planner cuts it (simulate, the kmotion-3link settings, the
 // segment log /tmp/TPSegLog.csv): a rapid to Z0.8, then the tap's feed from Z0.8 to Z-0.2
 // (bottom Z0.1 plus the 0.3 in allowance) at 0.08333 in/s - 100 RPM at 0.05 in/rev, as on
@@ -1744,6 +1866,7 @@ int main(int argc, char **argv)
     if (getenv("KM_PATH_TOL")) km->set_path_mode(2, atof(getenv("KM_PATH_TOL")));   // as G64 P<tol> would
     if (strcmp(scenario, "arcs") == 0) scenario_arcs(*km);
     else if (strcmp(scenario, "abort") == 0) scenario_abort(*km);
+    else if (strcmp(scenario, "order") == 0) scenario_order(*km);
     else if (strcmp(scenario, "circles") == 0) scenario_circles(*km);
     else if (strcmp(scenario, "arcspeed") == 0) scenario_arcspeed(*km);
     else if (strcmp(scenario, "quit") == 0) scenario_quit(km);
