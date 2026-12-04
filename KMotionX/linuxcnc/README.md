@@ -267,7 +267,10 @@ installation from scratch, with its scripts.
     and tool, which reaches kmotion-motion as code 6 (`kmotion-mcode 6 <pocket> <tool>`): the
     action runs with the pocket and the tool ID as ints in `<var>` and `<var>+1`, as KMotionCNC's
     M6 action writes them, so a KMotionCNC ToolChange.c runs unchanged; LinuxCNC waits for it,
-    then M61 marks the tool in the spindle (G43 applies the offset as always). The bench's
+    then its own M6 - the built-in one, inside its own remap - takes the tool as changed, for the
+    preview too (G43 applies the offset as always). The built-in M6 obeys `[EMCIO]`: such an ini
+    has no `TOOL_CHANGE_POSITION` or `TOOL_CHANGE_QUILL_UP`, where it would drive at every M6, and
+    sets `TOOL_CHANGE_WITH_SPINDLE_ON = 1`, the spindle being the program's business. The bench's
     `ToolChange.c` prints the two. A tool change program may redefine the board's coordinate
     system (a Z axis per spindle: DefineCoordSystem with the other Z channel); the module reads
     it back after the program (as after the init programs) and its channel map follows, so the

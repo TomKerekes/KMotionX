@@ -42,10 +42,12 @@ the one it had before the clear. No timing is involved.
 
 `gcodemodule-m61-tool-change.patch` (`src/emc/rs274ngc/gcodemodule.cc`, the interpreter the GUIs
 parse a program with for the preview): an `M61 Qn` is recorded as a tool change, as an M6 is. The
-module ignored M61, so a program whose M6 is remapped to `ngc/kmotion_m6.ngc` - which puts the tool in
-the spindle with `M61 Q` - showed no tool change at all in the preview: every vertex carried the tool
-of before the first change, and the Stock (`simcut/`) cut the whole program with the tool that was in
-the spindle, or with none. Rebuild the module with `make -C ~/linuxcnc-dev/src ../lib/python/gcode.so`.
+module ignored M61, so a program that puts the tool in the spindle with `M61 Q` showed no tool change
+at all in the preview: every vertex carried the tool of before the first change, and the Stock
+(`simcut/`) cut the whole program with the tool that was in the spindle, or with none. KMotionX's M6
+remap (`ngc/kmotion_m6.ngc`) was such a program; it now ends in the built-in M6, which the preview
+records without this patch, so the patch only matters for a program that uses M61 itself. Rebuild the
+module with `make -C ~/linuxcnc-dev/src ../lib/python/gcode.so`.
 
 ## For the tool length offset after an abort
 

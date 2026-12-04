@@ -756,10 +756,16 @@ class Migration:
         w(""); w("[RS274NGC]"); w(f"PARAMETER_FILE = {var}"); w("USER_M_PATH = mcodes"); w("RIGID_TAP_CYCLES = 1")
         if tool_change:
             w("# M6 on the board: the remap runs mcodes/M198 with the selected pocket and tool, kmotion-motion runs")
-            w("# [KMOTION] TOOL_CHANGE and waits, then LinuxCNC is told the tool is in (ngc/kmotion_m6.ngc)")
+            w("# [KMOTION] TOOL_CHANGE and waits, then LinuxCNC's own M6 takes the tool as changed (ngc/kmotion_m6.ngc)")
             w("SUBROUTINE_PATH = ../../ngc"); w("REMAP = M6 modalgroup=6 ngc=kmotion_m6")
         w(""); w("[EMCMOT]"); w("EMCMOT = kmotion-motion"); w("COMM_TIMEOUT = 10.0"); w("BASE_PERIOD = 0"); w("SERVO_PERIOD = 1000000")
-        w(""); w("[EMCIO]"); w("TOOL_TABLE = tool.tbl"); w("TOOL_CHANGE_POSITION = 0 0 0"); w("TOOL_CHANGE_QUILL_UP = 1")
+        w(""); w("[EMCIO]"); w("TOOL_TABLE = tool.tbl")
+        if tool_change:
+            w("# the remap ends in LinuxCNC's own M6: no TOOL_CHANGE_POSITION or TOOL_CHANGE_QUILL_UP (it would drive")
+            w("# there at every M6), and the spindle is the tool change program's business")
+            w("TOOL_CHANGE_WITH_SPINDLE_ON = 1")
+        else:
+            w("TOOL_CHANGE_POSITION = 0 0 0"); w("TOOL_CHANGE_QUILL_UP = 1")
         w(""); w("[HAL]"); w(f"HALFILE = {self.name}.hal"); w("POSTGUI_HALFILE = gmoccapy-postgui.hal")
         if gamepad: w("POSTGUI_HALFILE = gamepad.hal")
         w("HALUI = halui")
