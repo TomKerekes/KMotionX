@@ -158,6 +158,19 @@ struct SimPose
 #define SIMKIND_FEED	1			// cut by a feed move
 #define SIMKIND_RAPID	2			// cut by a rapid move
 
+// A solid that a Stock is made of (DefineSolids): a box, or a cylinder with or without a bore,
+// each in a frame of its own
+#define SIMSOLID_BOX		0
+#define SIMSOLID_CYLINDER	1
+struct CSimCutSolid
+{
+	int shape;						// SIMSOLID_xxx
+	double o[3];					// the origin of its frame (viewer coordinates)
+	double e[3][3];					// its axes, unit and square to one another; a cylinder's axis is e[2]
+	double lo[3], hi[3];			// a box: from lo to hi in the frame; a cylinder: from lo[2] to hi[2] along e[2]
+	double r, rin;					// a cylinder: its radius, and the radius of its bore (0: none, a tube otherwise)
+};
+
 
 // Surface to draw
 struct SimVertex
@@ -215,6 +228,9 @@ public:
 	// lattice is possible in a large Stock; if what is cut needs more than there is the lattice is
 	// made coarser (GetStats tells the one in use).  The poses are kept and cut again as far as they were.
 	void Define(const double lo[3], const double hi[3], double resolution);
+	// A new uncut Stock that is the union of these solids (a program's WORKPIECE comments), on a
+	// lattice over the box that holds them all.  False: none of them is a solid (nothing changes).
+	bool DefineSolids(const CSimCutSolid *solids, int count, double resolution);
 	void Remove();						// no Stock (the poses are still collected)
 	bool Defined();
 

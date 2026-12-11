@@ -1521,30 +1521,34 @@ struct SimGrid
 	}
 
 	// the surface near the nodes that a cut may reach is to be built again
-	void MarkPrim(const SimPrim &P)
+	void MarkPrim(const SimPrim &P) { MarkNodes(P.lo, P.hi, true); }
+
+	// ... near the nodes lo to hi: in the blocks (blocks), and on the faces of the Stock
+	void MarkNodes(const int lo[3], const int hi[3], bool blocks)
 	{
 		int c0[3], c1[3];
-		for (int a = 0; a < 3; a++)
+		for (int a = 0; a < 3 && blocks; a++)
 		{
 			// node m is a corner of the cells m - 1 and m; cell c is in block (c + 1) / SIM_CS
 			// and block b also uses the cells just below its own, and the points of the cells
 			// SIM_HALO beyond those on every side (MeshBlock)
-			c0[a] = MaxI((P.lo[a] - 2 + 1 - SIM_HALO) / SIM_CS, 0);
-			c1[a] = MinI((P.hi[a] + 2 + 1 + SIM_HALO) / SIM_CS, nc[a] - 1);
-			if (P.lo[a] - 2 + 1 - SIM_HALO < 0) c0[a] = 0;
+			c0[a] = MaxI((lo[a] - 2 + 1 - SIM_HALO) / SIM_CS, 0);
+			c1[a] = MinI((hi[a] + 2 + 1 + SIM_HALO) / SIM_CS, nc[a] - 1);
+			if (lo[a] - 2 + 1 - SIM_HALO < 0) c0[a] = 0;
 		}
-		for (int z = c0[2]; z <= c1[2]; z++)
-			for (int y = c0[1]; y <= c1[1]; y++)
-				for (int x = c0[0]; x <= c1[0]; x++)
-					Touch(x, y, z);
+		if (blocks)
+			for (int z = c0[2]; z <= c1[2]; z++)
+				for (int y = c0[1]; y <= c1[1]; y++)
+					for (int x = c0[0]; x <= c1[0]; x++)
+						Touch(x, y, z);
 
 		// and the faces of the Stock near the cut, by sub cells
 		int s0[3], s1[3];
 		for (int a = 0; a < 3; a++)
 		{
-			s0[a] = MaxI((P.lo[a] - 2 + 1) / SIM_SUB, 0);
-			if (P.lo[a] - 2 + 1 < 0) s0[a] = 0;
-			s1[a] = MinI((P.hi[a] + 2 + 1) / SIM_SUB, ns[a] - 1);
+			s0[a] = MaxI((lo[a] - 2 + 1) / SIM_SUB, 0);
+			if (lo[a] - 2 + 1 < 0) s0[a] = 0;
+			s1[a] = MinI((hi[a] + 2 + 1) / SIM_SUB, ns[a] - 1);
 		}
 		for (int a = 0; a < 3; a++)
 		{
@@ -3773,14 +3777,364 @@ static void Tight(SimMesh &M)
 
 
 // What a Stock was cut with before the path: the cuts of the Stock file that it was loaded from
+//////////////////////////////////////////////////////////////////////////////
+// A Stock made of solids
+//////////////////////////////////////////////////////////////////////////////
+//
+// A Stock that is not one box (a program's WORKPIECE comments: boxes, cylinders and tubes, as
+// many as it has) is their union.  The lattice is laid over the box that holds them all, and what
+// of each line is outside all of them is cut away first, as the cuts of a Stock file are (the
+// solids go with them in SimBefore): then the lines are frozen, the path is cut into them, and
+// they are what the Stock goes back to when the path is cut anew.  Each solid gives a line one
+// stretch, two where a bore goes through it, exactly; each end has the direction of the face
+// that made it, and is drawn as the face of the Stock.
+
+struct SimStretch { double x0, x1; unsigned short d0, d1; };
+
+// a line of the lattice in the frame of a solid: the point x along the line (q + x e_a in the
+// viewer's coordinates) is Q + x w there
+static inline void SolidLine(const CSimCutSolid &S, const double q[3], int a, double Q[3], double w[3])
+{
+	double d[3] = { q[0] - S.o[0], q[1] - S.o[1], q[2] - S.o[2] };
+	for (int i = 0; i < 3; i++)
+	{
+		Q[i] = S.e[i][0] * d[0] + S.e[i][1] * d[1] + S.e[i][2] * d[2];
+		w[i] = S.e[i][a];
+	}
+}
+
+// The stretch s narrowed to where the line is between the planes lo and hi of the frame's axis e
+// (Q + x w along it); its ends get the directions of the planes that end it there.  False: there
+// is nothing left of it.
+static inline bool SolidSlab(double Q, double w, double lo, double hi, const double *e, SimStretch &s)
+{
+	if (fabs(w) < 1e-12) return Q >= lo && Q <= hi && s.x0 < s.x1;		// along the planes: all or nothing
+	double t0 = (lo - Q) / w, t1 = (hi - Q) / w;
+	unsigned short n0 = DirCode(-e[0], -e[1], -e[2]), n1 = DirCode(e[0], e[1], e[2]);
+	if (w < 0.0)
+	{
+		std::swap(t0, t1);
+		std::swap(n0, n1);
+	}
+	if (t0 > s.x0) { s.x0 = t0; s.d0 = n0; }
+	if (t1 < s.x1) { s.x1 = t1; s.d1 = n1; }
+	return s.x0 < s.x1;
+}
+
+// Where the line is within r of the solid's axis (e[2] through its origin): from x0 to x1, the
+// directions at those ends away from the axis (toward it: in).  0: nowhere, 1: there, 2: all of it.
+static int SolidRadial(const CSimCutSolid &S, const double Q[3], const double w[3], double r, bool in,
+					   double *x0, double *x1, unsigned short *d0, unsigned short *d1)
+{
+	double A = w[0] * w[0] + w[1] * w[1], B = Q[0] * w[0] + Q[1] * w[1], C = Q[0] * Q[0] + Q[1] * Q[1] - r * r;
+	if (A < 1e-24) return (in ? C < 0.0 : C <= 0.0) ? 2 : 0;		// (a line on the surface is in the material)
+	double disc = B * B - A * C;
+	if (!(disc > 0.0)) return 0;
+	double k = -(B + (B < 0.0 ? -sqrt(disc) : sqrt(disc)));		// (the roots without cancellation)
+	double xa = k / A, xb = k != 0.0 ? C / k : -xa;
+	*x0 = Min2(xa, xb);
+	*x1 = Max2(xa, xb);
+	double sg = in ? -1.0 : 1.0;
+	for (int e = 0; e < 2; e++)
+	{
+		double x = e ? *x1 : *x0, p0 = Q[0] + x * w[0], p1 = Q[1] + x * w[1];
+		unsigned short n = DirCode(sg * (p0 * S.e[0][0] + p1 * S.e[1][0]), sg * (p0 * S.e[0][1] + p1 * S.e[1][1]),
+								   sg * (p0 * S.e[0][2] + p1 * S.e[1][2]));
+		if (e) *d1 = n; else *d0 = n;
+	}
+	return 1;
+}
+
+// The stretches of the line q + x e_a that are within the solids, in the order of where they
+// begin and none overlapping another (where solids overlap an end has the direction of the one
+// that gives it).  hair: the round surfaces lie that much within the material, so that no node of
+// the lattice is on one (a line along the axis there would be all material, the line across it
+// that touches the surface there none, and the three sets of lines would not agree at the node).
+static void SolidStretches(const std::vector<CSimCutSolid> &solids, const double q[3], int a, double hair, std::vector<SimStretch> &out)
+{
+	out.clear();
+	for (size_t i = 0; i < solids.size(); i++)
+	{
+		const CSimCutSolid &S = solids[i];
+		double Q[3], w[3];
+		SolidLine(S, q, a, Q, w);
+		SimStretch s = { -SIMCUT_BIG, SIMCUT_BIG, 0, 0 };
+		if (S.shape == SIMSOLID_BOX)
+		{
+			bool in = true;
+			for (int k = 0; k < 3 && in; k++) in = SolidSlab(Q[k], w[k], S.lo[k], S.hi[k], S.e[k], s);
+			if (in) out.push_back(s);
+			continue;
+		}
+		if (!SolidSlab(Q[2], w[2], S.lo[2], S.hi[2], S.e[2], s)) continue;
+		double r0, r1;
+		unsigned short n0, n1;
+		if (!(S.r - hair > 0.0)) continue;
+		int k = SolidRadial(S, Q, w, S.r - hair, false, &r0, &r1, &n0, &n1);
+		if (k == 0) continue;
+		if (k == 1)
+		{
+			if (r0 > s.x0) { s.x0 = r0; s.d0 = n0; }
+			if (r1 < s.x1) { s.x1 = r1; s.d1 = n1; }
+			if (!(s.x0 < s.x1)) continue;
+		}
+		if (S.rin > 0.0)
+		{
+			// the bore takes its stretch out (its ends look toward the axis)
+			k = SolidRadial(S, Q, w, S.rin + hair, true, &r0, &r1, &n0, &n1);
+			if (k == 2) continue;
+			if (k == 1 && r0 < s.x1 && r1 > s.x0)
+			{
+				if (r0 > s.x0) { SimStretch t = s; t.x1 = r0; t.d1 = n0; out.push_back(t); }
+				if (r1 < s.x1) { SimStretch t = s; t.x0 = r1; t.d0 = n1; out.push_back(t); }
+				continue;
+			}
+		}
+		out.push_back(s);
+	}
+	if (out.size() < 2) return;
+	std::sort(out.begin(), out.end(), [](const SimStretch &p, const SimStretch &q) { return p.x0 < q.x0; });
+	size_t n = 0;
+	for (size_t i = 1; i < out.size(); i++)
+	{
+		SimStretch &m = out[n];
+		if (out[i].x0 <= m.x1)
+		{
+			if (out[i].x1 > m.x1) { m.x1 = out[i].x1; m.d1 = out[i].d1; }
+		}
+		else
+			out[++n] = out[i];
+	}
+	out.resize(n + 1);
+}
+
+// How far the point c is from the solid: outside not farther than it is, inside (< 0) not
+// deeper than it is
+static double SolidDistance(const CSimCutSolid &S, const double c[3])
+{
+	double d[3] = { c[0] - S.o[0], c[1] - S.o[1], c[2] - S.o[2] }, P[3];
+	for (int i = 0; i < 3; i++) P[i] = S.e[i][0] * d[0] + S.e[i][1] * d[1] + S.e[i][2] * d[2];
+	if (S.shape == SIMSOLID_BOX)
+	{
+		double out = 0.0, in = -SIMCUT_BIG;
+		for (int i = 0; i < 3; i++)
+		{
+			double f = Max2(S.lo[i] - P[i], P[i] - S.hi[i]);		// beyond the faces of this axis (< 0: within them)
+			if (f > 0.0) out += f * f;
+			in = Max2(in, f);
+		}
+		return out > 0.0 ? sqrt(out) : in;
+	}
+	double rad = sqrt(P[0] * P[0] + P[1] * P[1]), dr = rad - S.r, dz = Max2(S.lo[2] - P[2], P[2] - S.hi[2]);
+	double dist = dr > 0.0 || dz > 0.0 ? sqrt(Max2(dr, 0.0) * Max2(dr, 0.0) + Max2(dz, 0.0) * Max2(dz, 0.0)) : Max2(dr, dz);
+	if (S.rin > 0.0) dist = Max2(dist, S.rin - rad);
+	return dist;
+}
+
+// The box that holds a solid
+static void SolidBounds(const CSimCutSolid &S, double lo[3], double hi[3])
+{
+	for (int a = 0; a < 3; a++)
+	{
+		lo[a] = SIMCUT_BIG;
+		hi[a] = -SIMCUT_BIG;
+	}
+	if (S.shape == SIMSOLID_BOX)
+	{
+		for (int k = 0; k < 8; k++)
+		{
+			double f[3] = { k & 1 ? S.hi[0] : S.lo[0], k & 2 ? S.hi[1] : S.lo[1], k & 4 ? S.hi[2] : S.lo[2] };
+			for (int a = 0; a < 3; a++)
+			{
+				double p = S.o[a] + f[0] * S.e[0][a] + f[1] * S.e[1][a] + f[2] * S.e[2][a];
+				lo[a] = Min2(lo[a], p);
+				hi[a] = Max2(hi[a], p);
+			}
+		}
+		return;
+	}
+	for (int a = 0; a < 3; a++)
+	{
+		double ext = S.r * sqrt(Max2(0.0, 1.0 - S.e[2][a] * S.e[2][a]));
+		double p0 = S.o[a] + S.lo[2] * S.e[2][a], p1 = S.o[a] + S.hi[2] * S.e[2][a];
+		lo[a] = Min2(p0, p1) - ext;
+		hi[a] = Max2(p0, p1) + ext;
+	}
+}
+
+// The finest lattice that a Stock of these solids, between lo and hi, begins with: what is outside
+// them is cut from every line that it is on at once, so its lines (each set may have a chunk for
+// every line, and a piece or two on it) and the cells of its surface (two triangles each) are to
+// take not more than half of the memory there is for the Stock (the path needs room too)
+#define SIM_SOLID_LINE_BYTES	40.0
+#define SIM_PI					3.14159265358979323846
+static double SolidsRes(const std::vector<CSimCutSolid> &solids, const double lo[3], const double hi[3], double budget)
+{
+	double s[3] = { hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2] };
+	double lineArea = s[0] * s[1] + s[1] * s[2] + s[2] * s[0], surface = 0.0;
+	for (size_t i = 0; i < solids.size(); i++)
+	{
+		const CSimCutSolid &S = solids[i];
+		double a = S.hi[0] - S.lo[0], b = S.hi[1] - S.lo[1], h = S.hi[2] - S.lo[2];
+		surface += S.shape == SIMSOLID_BOX ? 2.0 * (a * b + b * h + h * a) : 2.0 * SIM_PI * ((S.r + S.rin) * h + S.r * S.r - S.rin * S.rin);
+	}
+	return sqrt((lineArea * SIM_SOLID_LINE_BYTES + surface * 2.0 * SIM_TRI_BYTES) / (0.5 * budget));
+}
+
+// A solid that can be cut: its frame made square again (as it was given, to rounding), sizes
+// that there can be.  False: it is no solid.
+static bool SolidValid(CSimCutSolid &S)
+{
+	if (S.shape != SIMSOLID_BOX && S.shape != SIMSOLID_CYLINDER) return false;
+	for (int i = 0; i < 3; i++)
+	{
+		if (!SimFinite(S.o[i]) || !SimFinite(S.lo[i]) || !SimFinite(S.hi[i])) return false;
+		for (int j = 0; j < 3; j++)
+			if (!SimFinite(S.e[i][j])) return false;
+	}
+	// Gram-Schmidt, and e[1] = e[2] x e[0] so that the frame turns the right way
+	double *e0 = S.e[0], *e2 = S.e[2];
+	double l2 = sqrt(e2[0] * e2[0] + e2[1] * e2[1] + e2[2] * e2[2]);
+	if (!(l2 > 1e-9)) return false;
+	for (int j = 0; j < 3; j++) e2[j] /= l2;
+	double p = e0[0] * e2[0] + e0[1] * e2[1] + e0[2] * e2[2];
+	for (int j = 0; j < 3; j++) e0[j] -= p * e2[j];
+	double l0 = sqrt(e0[0] * e0[0] + e0[1] * e0[1] + e0[2] * e0[2]);
+	if (!(l0 > 1e-9)) return false;
+	for (int j = 0; j < 3; j++) e0[j] /= l0;
+	double y[3] = { e2[1] * e0[2] - e2[2] * e0[1], e2[2] * e0[0] - e2[0] * e0[2], e2[0] * e0[1] - e2[1] * e0[0] };
+	double flip = y[0] * S.e[1][0] + y[1] * S.e[1][1] + y[2] * S.e[1][2] < 0.0 ? -1.0 : 1.0;
+	for (int j = 0; j < 3; j++) S.e[1][j] = flip * y[j];
+	if (S.shape == SIMSOLID_BOX)
+	{
+		for (int i = 0; i < 3; i++)
+			if (!(S.hi[i] > S.lo[i])) return false;
+		return true;
+	}
+	if (!(S.hi[2] > S.lo[2]) || !SimFinite(S.r) || !SimFinite(S.rin) || !(S.r > 0.0)) return false;
+	if (!(S.rin >= 0.0 && S.rin < S.r)) return false;
+	return true;
+}
+
+// The solids into the lines of a lattice that is new (nothing cut in it, no lines of before): what
+// is outside all of them is cut away, and the surface where they end is marked to be built
+static void CutSolids(SimGrid &G, const std::vector<CSimCutSolid> &solids)
+{
+	int threads = CSimCutStock::ThreadsToUse();
+	int bands = threads > 1 ? threads * 2 : 1;
+	int outer[3] = { G.n[2], G.n[0], G.n[1] };		// lines along X in bands of k, along Y of i, along Z of j (CutBatch)
+	Parallel(3 * bands, threads, [&](int job, int)
+	{
+		int a = job % 3, band = job / 3, u = (a + 1) % 3, v = (a + 2) % 3;
+		int rows = (outer[a] + SIM_LC - 1) >> SIM_LC_BITS;
+		int v0 = (int)((long long)rows * band / bands) << SIM_LC_BITS;
+		int v1 = ((int)((long long)rows * (band + 1) / bands) << SIM_LC_BITS) - 1;
+		if (v1 > outer[a] - 1) v1 = outer[a] - 1;
+		SimLines &L = G.S[a];
+		SimRoom mem = { L.heap, 0 };
+		std::vector<SimStretch> st;
+		std::vector<SimPos> cut;
+		std::vector<unsigned short> dir;
+		for (int iv = v0; iv <= v1; iv++)
+		{
+			double q[3];
+			q[a] = 0.0;
+			q[v] = v == 2 ? G.PlaneZ(iv) : G.C(v, iv);
+			SimChunk *ch = NULL;
+			int at = -1;
+			for (int iu = 0; iu < G.n[u]; iu++)
+			{
+				q[u] = u == 2 ? G.PlaneZ(iu) : G.C(u, iu);
+				SolidStretches(solids, q, a, 0.5 * G.tol, st);		// (half: the planes of the lines along X and Y are G.tolZ off the nodes)
+				// the gaps between the stretches are cut away, each end the direction of the stretch it ends
+				SimPos from = L.lo;
+				unsigned short dirFrom = 0;
+				cut.clear();
+				dir.clear();
+				for (size_t k = 0; k <= st.size(); k++)
+				{
+					SimPos to = L.hi, next = L.hi;
+					unsigned short dirTo = 0, dirNext = 0;
+					if (k < st.size())
+					{
+						to = L.Fix(st[k].x0);
+						next = L.Fix(st[k].x1);
+						dirTo = st[k].d0;
+						dirNext = st[k].d1;
+						if (!(next > to)) continue;			// thinner than a position along the line
+					}
+					if (to > from)
+					{
+						cut.push_back(from);
+						cut.push_back(to);
+						dir.push_back(dirFrom);
+						dir.push_back(dirTo);
+					}
+					from = next;
+					dirFrom = dirNext;
+					if (from >= L.hi) break;
+				}
+				if (cut.empty()) continue;
+				if ((iu >> SIM_LC_BITS) != at)
+				{
+					at = iu >> SIM_LC_BITS;
+					ch = L.MakeChunk(at, iv >> SIM_LC_BITS);
+				}
+				SimDex *d = &ch->d[SimLines::At(iu, iv)];
+				for (size_t g = 0; g < cut.size() / 2; g++)
+					if (d->Cut(cut[2 * g], cut[2 * g + 1], SIMKIND_STOCK, dir[2 * g], dir[2 * g + 1], &mem) && !d->n) ch->live--;
+				if (mem.grown > 65536)
+				{
+					L.pieceBytes += mem.grown;
+					mem.grown = 0;
+				}
+			}
+		}
+		if (mem.grown) L.pieceBytes += mem.grown;
+	});
+
+	// The surface: in the blocks where a solid ends (or may), and on the faces of the Stock where
+	// they are not all material (there the skin of the box would show material that is not there)
+	int nb[3];
+	for (int a = 0; a < 3; a++) nb[a] = (G.n[a] - 1 + SIM_CS - 1) / SIM_CS;
+	for (int bz = 0; bz < nb[2]; bz++)
+		for (int by = 0; by < nb[1]; by++)
+			for (int bx = 0; bx < nb[0]; bx++)
+			{
+				int b[3] = { bx, by, bz }, lo[3], hi[3];
+				double c[3], h2 = 0.0;
+				bool edge = false;
+				for (int a = 0; a < 3; a++)
+				{
+					lo[a] = b[a] * SIM_CS;
+					hi[a] = MinI(lo[a] + SIM_CS, G.n[a] - 1);
+					edge = edge || lo[a] == 0 || hi[a] == G.n[a] - 1;
+					c[a] = G.o[a] + 0.5 * (lo[a] + hi[a]) * G.g[a];
+					double h = 0.5 * (hi[a] - lo[a]) * G.g[a] + G.g[a];
+					h2 += h * h;
+				}
+				double dist = SIMCUT_BIG, rho = sqrt(h2);
+				for (size_t i = 0; i < solids.size(); i++) dist = Min2(dist, SolidDistance(solids[i], c));
+				if (dist < -rho) continue;						// all material: the skin draws its faces
+				if (dist > rho)
+				{
+					if (edge) G.MarkNodes(lo, hi, false);		// all empty: no skin there
+					continue;
+				}
+				G.MarkNodes(lo, hi, true);
+			}
+}
+
 struct SimBefore
 {
 	std::vector<SimPose> poses;			// (tool: which of tools)
 	std::vector<CSimCutTool> tools;
+	std::vector<CSimCutSolid> solids;	// the Stock is the union of these (else the box): they come before the poses
+	bool file;							// these are of a Stock file (else only the solids of DefineSolids)
 	double res, bytes;					// the resolution that the Stock had when it was saved, and what it took then
 	SimFrozen *frozen;					// the lines as these cuts leave them, on one lattice: those of the file, or kept
 										// when the cuts were made again (the cutting thread's own once it has this)
-	SimBefore() : res(0), bytes(0), frozen(NULL) {}
+	SimBefore() : file(false), res(0), bytes(0), frozen(NULL) {}
 	~SimBefore() { delete frozen; }
 private:
 	SimBefore(const SimBefore &);
@@ -3813,6 +4167,9 @@ static double Finest(const double lo[3], const double hi[3], double wanted)
 //   poses     SimPose each; tool is one of the tools above (any other number: no tool, the pose
 //             cuts nothing).  In a file of version 1 a pose is its first 16 bytes: there the tool
 //             always stands upright.
+//   solids    (version 3, a Stock made of solids; others are written as version 2) their number
+//             (32 bit), and of each its shape (32 bit), 32 bits of 0, then o, e, lo, hi, r and rin
+//             of CSimCutSolid (20 doubles): the Stock is their union before the poses cut it
 //   lines     (SIMFILE_LINES) of the lines along X, Y and Z in turn: number of chunks, and of
 //             each chunk which it is (cu, cv), how many bytes follow, and its SIM_LC x SIM_LC
 //             lines: a 16 bit number that is the number of pieces of the line, SIMFILE_FULL (the
@@ -3827,7 +4184,9 @@ static double Finest(const double lo[3], const double hi[3], double wanted)
 // All numbers as an x86 keeps them.
 
 #define SIMFILE_MAGIC		"KMotionCNC Stock"	// (16 characters)
-#define SIMFILE_VERSION		2
+#define SIMFILE_VERSION		3
+#define SIMFILE_SOLID		168			// bytes of a solid
+#define SIMFILE_MAX_SOLIDS	100000
 #define SIMFILE_LINES		1			// flag: the file has the lines
 #define SIMFILE_FULL		0xFFFF		// in place of the number of pieces of a line: the line is uncut
 #define SIMFILE_SAME		0xFFFE		// ... it is the same as the line before it in the chunk
@@ -4120,6 +4479,31 @@ static const char *ReadStock(const SimChar *file, std::shared_ptr<SimBefore> &ou
 			const SimPose &p = B->poses[i];
 			if (!SimFinite(p.x) || !SimFinite(p.y) || !SimFinite(p.z) || !SimFinite(p.ax) || !SimFinite(p.ay) || !SimFinite(p.az)) return SimFileDamaged;
 		}
+		if (h.version >= 3)
+		{
+			unsigned solids;
+			if (!in.Val(solids) || solids > SIMFILE_MAX_SOLIDS || (long long)solids * SIMFILE_SOLID > in.left) return SimFileDamaged;
+			for (unsigned i = 0; i < solids; i++)
+			{
+				int head[2];
+				double v[20];
+				if (!in.Get(head, sizeof(head)) || !in.Get(v, sizeof(v))) return SimFileDamaged;
+				CSimCutSolid S;
+				S.shape = head[0];
+				for (int k = 0; k < 3; k++)
+				{
+					S.o[k] = v[k];
+					for (int j = 0; j < 3; j++) S.e[k][j] = v[3 + 3 * k + j];
+					S.lo[k] = v[12 + k];
+					S.hi[k] = v[15 + k];
+				}
+				S.r = v[18];
+				S.rin = v[19];
+				if (!SolidValid(S)) return SimFileDamaged;
+				B->solids.push_back(S);
+			}
+		}
+		B->file = true;
 
 		if (h.flags & SIMFILE_LINES)
 		{
@@ -4293,9 +4677,46 @@ void CSimCutStock::Define(const double lo[3], const double hi[3], double resolut
 	}
 	m_BoxRes = resolution;
 	m_BoxWanted = m_BoxPending = true;
+	if (m_BeforeWanted && !m_BeforeWanted->file) m_BeforeWanted.reset();		// (a box in place of solids; a file stays)
 	m_Changes++;
 	Start();
 	m_Wake.notify_all();
+}
+
+bool CSimCutStock::DefineSolids(const CSimCutSolid *solids, int count, double resolution)
+{
+	std::shared_ptr<SimBefore> B(new SimBefore);
+	double lo[3] = { SIMCUT_BIG, SIMCUT_BIG, SIMCUT_BIG }, hi[3] = { -SIMCUT_BIG, -SIMCUT_BIG, -SIMCUT_BIG };
+	for (int i = 0; i < count; i++)
+	{
+		CSimCutSolid S = solids[i];
+		if (!SolidValid(S)) continue;
+		double slo[3], shi[3];
+		SolidBounds(S, slo, shi);
+		for (int a = 0; a < 3; a++)
+		{
+			lo[a] = Min2(lo[a], slo[a]);
+			hi[a] = Max2(hi[a], shi[a]);
+		}
+		B->solids.push_back(S);
+	}
+	if (B->solids.empty()) return false;
+	for (int a = 0; a < 3; a++)
+		if (!(hi[a] > lo[a]) || fabs(lo[a]) > 1e9 || fabs(hi[a]) > 1e9) return false;
+
+	std::lock_guard<std::mutex> lk(m_Lock);
+	m_BeforeWanted = B;
+	for (int a = 0; a < 3; a++)
+	{
+		m_BoxLo[a] = lo[a];
+		m_BoxHi[a] = hi[a];
+	}
+	m_BoxRes = resolution;
+	m_BoxWanted = m_BoxPending = true;
+	m_Changes++;
+	Start();
+	m_Wake.notify_all();
+	return true;
 }
 
 void CSimCutStock::Remove()
@@ -4683,6 +5104,8 @@ void CSimCutStock::MakeGrid(const double lo[3], const double hi[3], double wante
 				if (same && finest <= F->res && (F->res > F->finest * 1.02 || finest >= F->finest * 0.98)) res = F->res;
 				else if (B->bytes > budget && B->res > 0.0) res = B->res * sqrt(B->bytes / budget) * 1.1;
 			}
+			// a Stock of solids: a lattice whose lines and surface there is memory for from the start
+			if (B && !B->solids.empty()) res = Max2(res, SolidsRes(B->solids, lo, hi, budget));
 			if (!(res > finest)) res = finest;
 
 			try
@@ -4743,6 +5166,22 @@ void CSimCutStock::MakeGrid(const double lo[3], const double hi[3], double wante
 		B->frozen = NULL;
 	}
 
+	// A Stock of solids: what is outside them is cut away first, and that is all there is before
+	// the path unless a Stock file has cuts besides
+	if (G && B && !B->solids.empty() && !G->frozen)
+	{
+		try
+		{
+			CutSolids(*G, B->solids);
+			if (B->poses.empty()) B->frozen = G->Freeze();
+		}
+		catch (...)				// not enough memory
+		{
+			delete G;
+			G = NULL;
+		}
+	}
+
 	if (keep && G)
 		m_Stale = true;
 	else
@@ -4767,6 +5206,18 @@ void CSimCutStock::MakeGrid(const double lo[3], const double hi[3], double wante
 void CSimCutStock::Restart()
 {
 	m_Grid->Fill();
+	// (solids whose lines are not frozen yet, because the cuts of their Stock file follow them)
+	if (!m_Grid->frozen && m_Before && !m_Before->solids.empty())
+	{
+		try
+		{
+			CutSolids(*m_Grid, m_Before->solids);
+		}
+		catch (...)
+		{
+			m_Grid->over = true;			// (not enough memory: a coarser lattice)
+		}
+	}
 	m_Grid->tilted = false;
 	m_Stale = true;
 	m_LatticeCut = 0;
@@ -5220,7 +5671,8 @@ const char *CSimCutStock::WriteStock(const SimChar *file)
 	SimFileHead h;
 	memset(&h, 0, sizeof(h));
 	memcpy(h.magic, SIMFILE_MAGIC, 16);
-	h.version = SIMFILE_VERSION;
+	bool solids = m_Before && !m_Before->solids.empty();
+	h.version = solids ? 3 : 2;			// (a file that has no solids is one that KMotionCNC has read since version 2)
 	h.flags = SIMFILE_LINES;
 	for (int a = 0; a < 3; a++)
 	{
@@ -5247,6 +5699,28 @@ const char *CSimCutStock::WriteStock(const SimChar *file)
 		}
 	}
 	if (!poses.empty()) out.Put(&poses[0], poses.size() * sizeof(SimPose));
+	if (solids)
+	{
+		unsigned count = (unsigned)m_Before->solids.size();
+		out.Val(count);
+		for (size_t i = 0; i < m_Before->solids.size(); i++)
+		{
+			const CSimCutSolid &S = m_Before->solids[i];
+			int head[2] = { S.shape, 0 };
+			double v[20];
+			for (int k = 0; k < 3; k++)
+			{
+				v[k] = S.o[k];
+				for (int j = 0; j < 3; j++) v[3 + 3 * k + j] = S.e[k][j];
+				v[12 + k] = S.lo[k];
+				v[15 + k] = S.hi[k];
+			}
+			v[18] = S.r;
+			v[19] = S.rin;
+			out.Put(head, sizeof(head));
+			out.Put(v, sizeof(v));
+		}
+	}
 
 	std::vector<unsigned char> buf;
 	for (int a = 0; a < 3 && !out.bad; a++)
@@ -5345,7 +5819,7 @@ const char *CSimCutStock::Load(const SimChar *file, double lo[3], double hi[3], 
 void CSimCutStock::Unload()
 {
 	std::lock_guard<std::mutex> lk(m_Lock);
-	if (!m_BeforeWanted) return;
+	if (!m_BeforeWanted || !m_BeforeWanted->file) return;
 	m_BeforeWanted.reset();
 	if (!m_Started) return;
 	m_BoxPending = true;
@@ -5356,7 +5830,7 @@ void CSimCutStock::Unload()
 bool CSimCutStock::Loaded()
 {
 	std::lock_guard<std::mutex> lk(m_Lock);
-	return m_BeforeWanted != nullptr;
+	return m_BeforeWanted != nullptr && m_BeforeWanted->file;
 }
 
 // After Define or Load: waits until the cutting thread has made the lattice of that Stock (true),

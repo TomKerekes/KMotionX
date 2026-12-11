@@ -29,6 +29,30 @@ class Stock
 public:
 	// --- the Stock ---------------------------------------------------------
 	void define(Vec3 lo, Vec3 hi, double resolution) { S.Define(lo.data(), hi.data(), resolution); }
+	// solids: (shape, o, (e0, e1, e2), lo, hi, r, rin) each, as CSimCutSolid has them
+	bool define_solids(const std::vector<py::tuple> &solids, double resolution)
+	{
+		std::vector<CSimCutSolid> v;
+		for (const py::tuple &t : solids)
+		{
+			if (t.size() != 7) throw std::invalid_argument("a solid is (shape, o, (e0, e1, e2), lo, hi, r, rin)");
+			CSimCutSolid c;
+			c.shape = t[0].cast<int>();
+			Vec3 o = t[1].cast<Vec3>(), lo = t[3].cast<Vec3>(), hi = t[4].cast<Vec3>();
+			std::array<Vec3, 3> e = t[2].cast<std::array<Vec3, 3> >();
+			for (int k = 0; k < 3; k++)
+			{
+				c.o[k] = o[k];
+				c.lo[k] = lo[k];
+				c.hi[k] = hi[k];
+				for (int j = 0; j < 3; j++) c.e[k][j] = e[k][j];
+			}
+			c.r = t[5].cast<double>();
+			c.rin = t[6].cast<double>();
+			v.push_back(c);
+		}
+		return S.DefineSolids(v.empty() ? NULL : &v[0], (int)v.size(), resolution);
+	}
 	void remove() { S.Remove(); }
 	bool defined() { return S.Defined(); }
 
@@ -254,11 +278,17 @@ PYBIND11_MODULE(kmotion_simcut, m)
 	m.attr("SIMTOOL_V") = (int)SIMTOOL_V;
 	m.attr("SIMTOOL_TSLOT") = (int)SIMTOOL_TSLOT;
 	m.attr("SIMTOOL_DOVETAIL") = (int)SIMTOOL_DOVETAIL;
+	m.attr("SIMSOLID_BOX") = (int)SIMSOLID_BOX;
+	m.attr("SIMSOLID_CYLINDER") = (int)SIMSOLID_CYLINDER;
 
 	py::class_<Stock>(m, "Stock")
 		.def(py::init<>())
 		.def("define", &Stock::define, py::arg("lo"), py::arg("hi"), py::arg("resolution") = 0.0,
 			 "a new uncut Stock between lo and hi (viewer coordinates); resolution 0 = chosen by the Stock")
+		.def("define_solids", &Stock::define_solids, py::arg("solids"), py::arg("resolution") = 0.0,
+			 "a new uncut Stock that is the union of solids (shape, o, (e0, e1, e2), lo, hi, r, rin): a box (SIMSOLID_BOX) from lo to "
+			 "hi in the frame of o and the unit axes e, or a cylinder (SIMSOLID_CYLINDER) about e2 from lo[2] to hi[2] of radius r "
+			 "with a bore of radius rin (0: none); False when none of them is a solid")
 		.def("remove", &Stock::remove)
 		.def("defined", &Stock::defined)
 		.def("add_tool_image", &Stock::add_tool_image, py::arg("file"), py::arg("scale") = 1.0, py::arg("offset") = Vec3{ 0, 0, 0 }, py::arg("diameter") = 0.0,
