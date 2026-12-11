@@ -81,6 +81,7 @@ double SimDebugSlow = 1.0;			// (tests: cutting counts as taking this many times
 #define PRIM_PLUNGE		2			// travels from a to b straight up or down
 #define PRIM_TILT		3			// stands at b, tilted: its axis is along d and not along Z
 #define PRIM_SLOPE		4			// travels from a to b upright, neither at one height nor straight up or down
+#define PRIM_TSWEEP		5			// travels from a to b tilted, its axis along d all the way (a fixed 4th and 5th axis)
 
 static inline double Min2(double a, double b) { return a < b ? a : b; }
 static inline double Max2(double a, double b) { return a > b ? a : b; }
@@ -910,10 +911,10 @@ struct SimPrim						// one elementary cut
 	unsigned char flag;				// SIMKIND_FEED or SIMKIND_RAPID
 	unsigned char kind;				// PRIM_xxx
 	int lo[3], hi[3];				// nodes of the lattice that it may reach
-	// PRIM_TILT:
+	// PRIM_TILT and PRIM_TSWEEP:
 	double d[3];					// which way the tool points, from its tip toward the spindle (a unit vector)
 	double t0, t1;					// the stretch of the tool that is in the Stock, as heights above its tip (MakePrim)
-	// PRIM_TILT and PRIM_SLOPE:
+	// PRIM_TILT, PRIM_SLOPE and PRIM_TSWEEP:
 	const std::vector<SimSlice> *slices;
 };
 
@@ -1417,9 +1418,94 @@ struct SimGrid
 		return true;
 	}
 
+	// A tilted tool that travels from a to b without turning (PRIM_TSWEEP, its axis along d): as
+	// MakeTilt, for all of the move.  The stretch of the tool that is in the Stock at some moment
+	// of the move: the heights h for which, at some t (0 .. 1), the point a + t (b - a) + h d of the
+	// axis is in the Stock made larger by the radius of the tool.  In the plane of (t, h) those
+	// points are a convex polygon, between lines of the form h = c0 + c1 t: its lowest and highest
+	// points are where two of the lines cross, or at a t where the move enters or leaves the
+	// Stock.  (The two ends alone do not tell: a pass straight across the Stock may begin and end
+	// where nothing of the tool reaches it.)
+	bool MakeTSweep(SimPrim &P) const
+	{
+		const CSimCutTool &T = *P.T;
+		double R = Max2(T.Rmax, rminTilt) + infl;
+		double D[3] = { P.b[0] - P.a[0], P.b[1] - P.a[1], P.b[2] - P.a[2] };
+		double ta = 0.0, tb = 1.0;					// the moments that are looked at
+		double lc[4][2], uc[4][2];					// the lines below and above the polygon: c0, c1
+		int nl = 0, nu = 0;
+		for (int a = 0; a < 3; a++)
+		{
+			double lo = o[a] - R, hi = o[a] + (n[a] - 1) * g[a] + R, da = P.d[a];
+			if (fabs(da) < 1e-12)
+			{
+				// (the axis is square to a: what the move does along a alone decides)
+				if (fabs(D[a]) < 1e-12)
+				{
+					if (P.a[a] <= lo || P.a[a] >= hi) return false;
+					continue;
+				}
+				double t0 = (lo - P.a[a]) / D[a], t1 = (hi - P.a[a]) / D[a];
+				if (t0 > t1) std::swap(t0, t1);
+				if (t0 > ta) ta = t0;
+				if (t1 < tb) tb = t1;
+				continue;
+			}
+			double c0 = (lo - P.a[a]) / da, c1 = (hi - P.a[a]) / da, s = -D[a] / da;
+			if (da < 0.0) std::swap(c0, c1);
+			lc[nl][0] = c0; lc[nl++][1] = s;
+			uc[nu][0] = c1; uc[nu++][1] = s;
+		}
+		if (!(ta <= tb)) return false;
+		lc[nl][0] = T.Bottom(); lc[nl++][1] = 0.0;
+		if (T.Top() < SIMCUT_BIG / 2) { uc[nu][0] = T.Top(); uc[nu++][1] = 0.0; }
+		double tc[32];
+		int nt = 0;
+		tc[nt++] = ta;
+		tc[nt++] = tb;
+		double all[8][2];
+		int na = 0;
+		for (int i = 0; i < nl; i++) { all[na][0] = lc[i][0]; all[na++][1] = lc[i][1]; }
+		for (int i = 0; i < nu; i++) { all[na][0] = uc[i][0]; all[na++][1] = uc[i][1]; }
+		for (int i = 0; i < na; i++)
+			for (int j = i + 1; j < na; j++)
+			{
+				double ds = all[i][1] - all[j][1];
+				if (fabs(ds) < 1e-12) continue;
+				double t = (all[j][0] - all[i][0]) / ds;
+				if (t > ta && t < tb) tc[nt++] = t;
+			}
+		double t0 = SIMCUT_BIG, t1 = -SIMCUT_BIG;
+		for (int k = 0; k < nt; k++)
+		{
+			double t = tc[k], L = -SIMCUT_BIG, U = SIMCUT_BIG;
+			for (int i = 0; i < nl; i++) L = Max2(L, lc[i][0] + lc[i][1] * t);
+			for (int i = 0; i < nu; i++) U = Min2(U, uc[i][0] + uc[i][1] * t);
+			if (!(L <= U)) continue;
+			t0 = Min2(t0, L);
+			t1 = Max2(t1, U);
+		}
+		if (!(t0 < t1)) return false;
+		R = T.MaxRadius(t0, t1);
+		if (!(R > 0.0)) return false;
+		P.R = (R > rminTilt ? R : rminTilt) + infl;
+		P.t0 = t0;
+		P.t1 = t1;
+		for (int a = 0; a < 3; a++)
+		{
+			// the axis from t0 to t1 at both ends of the move, and a disc across it
+			double c[4] = { P.a[a] + t0 * P.d[a], P.a[a] + t1 * P.d[a], P.b[a] + t0 * P.d[a], P.b[a] + t1 * P.d[a] };
+			double Ra = P.R * sqrt(Max2(0.0, 1.0 - P.d[a] * P.d[a])) + infl;
+			double c0 = Min2(Min2(c[0], c[1]), Min2(c[2], c[3])), c1 = Max2(Max2(c[0], c[1]), Max2(c[2], c[3]));
+			if (!Range(a, c0 - Ra, c1 + Ra, &P.lo[a], &P.hi[a])) return false;
+		}
+		return true;
+	}
+
 	bool MakePrim(SimPrim &P) const
 	{
 		if (P.kind == PRIM_TILT) return MakeTilt(P);
+		if (P.kind == PRIM_TSWEEP) return MakeTSweep(P);
 		const CSimCutTool &T = *P.T;
 		double zmin = Min2(P.a[2], P.b[2]), zmax = Max2(P.a[2], P.b[2]);
 		if (!Range(2, zmin + T.Bottom() - tol, zmax + T.Top() + tol, &P.lo[2], &P.hi[2])) return false;
@@ -2050,6 +2136,395 @@ static void CutTilt(SimGrid &G, int s, const SimPrim &P, int v0, int v1, std::ve
 						w[a] += x;
 						dir[e] = DirCode(lift * d[0] - w[0], lift * d[1] - w[1], lift * d[2] - w[2]);
 					}
+				}
+				if (dex->Cut(f0, f1, P.flag, dir[0], dir[1], &mem) && !dex->n) ch->live--;
+			}
+		}
+	}
+	if (mem.grown) L.pieceBytes += mem.grown;
+}
+
+//////////////////////////////////////////////////////////////////////////////
+// A tilted tool that travels without turning
+//////////////////////////////////////////////////////////////////////////////
+
+// A tool that is tilted and travels in a straight line with its axis in one direction all the way
+// (PRIM_TSWEEP: the 4th and 5th axes stand still) is cut exactly, by its slices (MakeSlices, with
+// SimGrid::rminTilt).  A slice is convex, and so is what it sweeps along a straight move: it takes
+// one stretch out of every line of the lattice, and the tool takes the union of those stretches.
+// Seen from the tip of the tool where the move begins, the point x of a line is at
+// w = q + x e - t D  when the tool has come t (0 .. 1) of the move D.  Its height along the axis d
+// of the tool is  h = w.d  and its distance from the axis rho, and it is inside the slice when h
+// is between the faces of the slice and  F = rho^2 - r(h)^2 <= 0,  with the radius r(h) = c + k h.
+// Those (x, t) are a convex set in their plane, and the ends of the stretch are its least and
+// greatest x: at a corner of the set, where t is 0 or 1 or h is at a face, or where its edge
+// F = 0 runs along t (dF/dt = 0).  So they are among a few points that each come from a
+// quadratic equation at most.  The surface that is left at such an end is
+#define TSWEEP_FACELO	0			// the lower face of the slice, as the tool stands at an end of the move
+#define TSWEEP_FACEHI	1			// ... its upper face
+#define TSWEEP_SIDE		2			// its side: as the tool stands at an end of the move, or the strip that the side leaves on its
+									// way (where the side runs along the move)
+#define TSWEEP_RIMLO	3			// what the lower rim of the slice (where its lower face meets its side) leaves on its way: a
+#define TSWEEP_RIMHI	4			// surface along the rim and along the move.  ... the upper rim
+
+struct SimSweepLine					// a line of the lattice as a tilted tool sees it that travels without turning
+{
+	const double *d;				// the axis of the tool (a unit vector, from its tip toward the spindle)
+	double D[3];					// the move
+	int a;							// the lines run along a (e)
+	double de, Dd, eD, DD, Dlen;	// d.e, D.d, D.e, D.D, |D|
+	double eps, et;					// how near a point must be to count: a length, and a time
+	// of the line:
+	double q[3];					// its point x = 0, from the tip where the move begins (the line is counted from there)
+	double H0, qD, qq;				// q.d, q.D, q.q  (q.e is 0)
+};
+
+struct SimSweepEnd					// an end of the stretch that a slice sweeps on a line
+{
+	double x, t;					// where on the line, and when (0 .. 1 of the move)
+	int what;						// TSWEEP_xxx
+};
+
+// The roots of  a x^2 + 2 b x + c = 0
+static inline int SweepRoots(double a, double b, double c, double *x)
+{
+	double disc = b * b - a * c;
+	if (disc < 0.0)
+	{
+		if (disc < -1e-12 * (b * b + fabs(a * c))) return 0;
+		disc = 0.0;					// (a line that grazes)
+	}
+	double q = -(b + (b >= 0.0 ? sqrt(disc) : -sqrt(disc)));
+	if (q == 0.0)
+	{
+		if (a == 0.0) return 0;
+		x[0] = 0.0;
+		return 1;
+	}
+	int n = 0;
+	if (a != 0.0) x[n++] = q / a;
+	x[n++] = c / q;
+	return n;
+}
+
+// The stretch of the line W that a slice sweeps: the slice between the heights h0 < h1, with the
+// radius r0 at the height hs and k more for each unit of height (r > 0 there).  False: none.
+static bool SweepStretch(const SimSweepLine &W, double h0, double h1, double r0, double k, double hs, SimSweepEnd *lo, SimSweepEnd *hi)
+{
+	double c = r0 - k * hs, K = 1.0 + k * k, de = W.de, Dd = W.Dd, eps = W.eps;
+	// F = Axx x^2 + 2 Axt x t + Att t^2 + 2 Bx x + 2 Bt t + C0
+	double Axx = 1.0 - K * de * de, Att = W.DD - K * Dd * Dd, Axt = -W.eD + K * de * Dd;
+	double Bx = -(K * W.H0 + c * k) * de, Bt = -W.qD + (K * W.H0 + c * k) * Dd;
+	double C0 = W.qq - K * W.H0 * W.H0 - 2.0 * c * k * W.H0 - c * c;
+	lo->x = SIMCUT_BIG;
+	hi->x = -SIMCUT_BIG;
+	lo->t = hi->t = 0.0;
+	lo->what = hi->what = TSWEEP_SIDE;
+	// a candidate: is the point x of the line inside the slice at t (nearly: a candidate is on the
+	// edge of the set), and does it reach farther than those so far?
+	auto take = [&](double x, double t, int what)
+	{
+		if (x >= lo->x && x <= hi->x) return;
+		if (!(t >= -W.et && t <= 1.0 + W.et)) return;
+		double w[3] = { W.q[0] - t * W.D[0], W.q[1] - t * W.D[1], W.q[2] - t * W.D[2] };
+		w[W.a] += x;
+		double h = w[0] * W.d[0] + w[1] * W.d[1] + w[2] * W.d[2];
+		if (!(h >= h0 - eps && h <= h1 + eps)) return;
+		double r = Max2(c + k * h, 0.0) + eps;
+		if (!(w[0] * w[0] + w[1] * w[1] + w[2] * w[2] - h * h <= r * r)) return;
+		if (x < lo->x) { lo->x = x; lo->t = t; lo->what = what; }
+		if (x > hi->x) { hi->x = x; hi->t = t; hi->what = what; }
+	};
+	double x[2];
+	int n;
+
+	// the corners where a face of the slice is as the tool stands at an end of the move
+	if (fabs(de) > 1e-12)
+		for (int f = 0; f < 2; f++)
+			for (int e = 0; e < 2; e++)
+				take(((f ? h1 : h0) - W.H0 + e * Dd) / de, (double)e, f ? TSWEEP_FACEHI : TSWEEP_FACELO);
+	// the side of the slice as the tool stands at an end of the move
+	for (int e = 0; e < 2; e++)
+	{
+		n = SweepRoots(Axx, Axt * e + Bx, (Att + 2.0 * Bt) * e + C0, x);
+		for (int i = 0; i < n; i++) take(x[i], (double)e, TSWEEP_SIDE);
+	}
+	// a rim on its way: where the edge F = 0 meets the line of the face, h = H0 + x de - t Dd,
+	// which is taken along x or along t, whichever it runs along more (t counts as long as the move)
+	for (int f = 0; f < 2; f++)
+	{
+		double hf = f ? h1 : h0;
+		int what = f ? TSWEEP_RIMHI : TSWEEP_RIMLO;
+		if (fabs(de) > 1e-12 && fabs(de) * W.Dlen >= fabs(Dd))
+		{
+			double al = (hf - W.H0) / de, be = Dd / de;			// x = al + be t
+			n = SweepRoots(Axx * be * be + 2.0 * Axt * be + Att, Axx * al * be + Axt * al + Bx * be + Bt, Axx * al * al + 2.0 * Bx * al + C0, x);
+			for (int i = 0; i < n; i++) take(al + be * x[i], x[i], what);
+		}
+		else if (Dd != 0.0)
+		{
+			double ga = (W.H0 - hf) / Dd, dl = de / Dd;			// t = ga + dl x
+			n = SweepRoots(Axx + 2.0 * Axt * dl + Att * dl * dl, Axt * ga + Att * ga * dl + Bx + Bt * dl, Att * ga * ga + 2.0 * Bt * ga + C0, x);
+			for (int i = 0; i < n; i++) take(x[i], ga + dl * x[i], what);
+		}
+	}
+	// the strip that the side leaves on its way: on the edge F = 0 where dF/dt = 0, that is at
+	// t = -(Axt x + Bt) / Att.  (Att = 0: the move runs along the side of a cone, or there is none;
+	// the edge has no such point then, or a whole stretch of them whose ends are corners.)
+	if (fabs(Att) > 1e-12 * W.DD)
+	{
+		n = SweepRoots(Axx * Att - Axt * Axt, Bx * Att - Axt * Bt, C0 * Att - Bt * Bt, x);
+		for (int i = 0; i < n; i++) take(x[i], -(Axt * x[i] + Bt) / Att, TSWEEP_SIDE);
+	}
+	return lo->x < hi->x;
+}
+
+// One cut with a tilted tool that travels without turning (PRIM_TSWEEP) against the lines of one
+// set, as CutTilt.  The lines of a row that the tool may reach pass within the radius of the tool
+// from the stretch of its axis that is in the Stock as that stretch travels: a parallelogram, which
+// the row meets between the ends of the capsules of its four sides.
+static void CutTSweep(SimGrid &G, int s, const SimPrim &P, int v0, int v1, std::vector<double> &buf)
+{
+	const std::vector<SimSlice> &SL = *P.slices;
+	int a = s, u = (s + 1) % 3, v = (s + 2) % 3;		// the lines run along a: line (iu, iv)
+	int iv0 = MaxI(P.lo[v], v0), iv1 = MinI(P.hi[v], v1);
+	if (iv0 > iv1 || SL.empty()) return;
+
+	SimLines &L = G.S[s];
+	const double *d = P.d, *A = P.a;
+	SimSweepLine W;
+	W.d = d;
+	for (int c = 0; c < 3; c++) W.D[c] = P.b[c] - A[c];
+	W.a = a;
+	W.de = d[a];
+	W.Dd = W.D[0] * d[0] + W.D[1] * d[1] + W.D[2] * d[2];
+	W.eD = W.D[a];
+	W.DD = W.D[0] * W.D[0] + W.D[1] * W.D[1] + W.D[2] * W.D[2];
+	W.Dlen = sqrt(W.DD);
+	W.eps = Min2(G.g[0], Min2(G.g[1], G.g[2])) / SIM_ONE;
+	W.et = W.Dlen > 0.0 ? W.eps / W.Dlen : 0.0;
+	// the stretch of the axis that is in the Stock, where the move begins, then where it ends, as the lines see it
+	double pu[4] = { A[u] + P.t0 * d[u], A[u] + P.t1 * d[u], 0.0, 0.0 }, pv[4] = { A[v] + P.t0 * d[v], A[v] + P.t1 * d[v], 0.0, 0.0 };
+	pu[2] = pu[1] + W.D[u]; pv[2] = pv[1] + W.D[v];
+	pu[3] = pu[0] + W.D[u]; pv[3] = pv[0] + W.D[v];
+	// The move across the axis: its length, and the unit vectors m along it and n square to it and to the axis
+	double Dx[3] = { W.D[0] - W.Dd * d[0], W.D[1] - W.Dd * d[1], W.D[2] - W.Dd * d[2] };
+	double across = sqrt(Dx[0] * Dx[0] + Dx[1] * Dx[1] + Dx[2] * Dx[2]), mv[3] = { 0.0, 0.0, 0.0 }, nv[3] = { 0.0, 0.0, 0.0 };
+	bool strip = across > 1e-9 * Max2(W.Dlen, 1.0);
+	if (strip)
+	{
+		for (int c = 0; c < 3; c++) mv[c] = Dx[c] / across;
+		nv[0] = d[1] * mv[2] - d[2] * mv[1];
+		nv[1] = d[2] * mv[0] - d[0] * mv[2];
+		nv[2] = d[0] * mv[1] - d[1] * mv[0];
+	}
+	double R2 = P.R * P.R, c2 = 1.0 - W.de * W.de;
+	// a face of the tool leaves material that looks along the tool (CutTilt)
+	unsigned short faceLo = DirCode(d[0], d[1], d[2]), faceHi = DirCode(-d[0], -d[1], -d[2]);
+	buf.resize(8 * (SL.size() + 1));
+	double *span = &buf[0];			// of each stretch: from, to, then of each end: when, what (TSWEEP_xxx), which slice
+	SimRoom mem = { L.heap, 0 };
+
+	for (int iv = iv0; iv <= iv1; iv++)
+	{
+		if (G.Over()) break;
+		if (mem.grown > 65536)
+		{
+			L.pieceBytes += mem.grown;
+			mem.grown = 0;
+		}
+		double cv = v == 2 ? G.PlaneZ(iv) : G.C(v, iv);
+		double ua = SIMCUT_BIG, ub = -SIMCUT_BIG;
+		for (int e = 0; e < 4; e++)
+		{
+			double c0, c1;
+			if (!Capsule(pu[e], pv[e], pu[(e + 1) & 3], pv[(e + 1) & 3], P.R, cv, &c0, &c1)) continue;
+			ua = Min2(ua, c0);
+			ub = Max2(ub, c1);
+		}
+		if (!(ua < ub)) continue;
+		int iu0 = MaxI(P.lo[u], (int)floor((ua - G.o[u]) / G.g[u])), iu1 = MinI(P.hi[u], (int)ceil((ub - G.o[u]) / G.g[u]));
+		SimChunk *ch = NULL;
+		const SimChunk *bch = NULL;
+		int at = -1;
+		for (int iu = iu0; iu <= iu1; iu++)
+		{
+			double cu = u == 2 ? G.PlaneZ(iu) : G.C(u, iu);
+			W.q[a] = 0.0;
+			W.q[u] = cu - A[u];
+			W.q[v] = cv - A[v];
+			W.H0 = W.q[0] * d[0] + W.q[1] * d[1] + W.q[2] * d[2];
+			W.qD = W.q[0] * W.D[0] + W.q[1] * W.D[1] + W.q[2] * W.D[2];
+			W.qq = W.q[0] * W.q[0] + W.q[1] * W.q[1] + W.q[2] * W.q[2];
+
+			// Where the line may come within the tool (as quickly as can be told, and never less): within
+			// the widest radius of the tool from its axis, as the axis travels (the plane strip that it
+			// sweeps, and the axis where the move begins and where it ends), and at the heights of the
+			// stretch of the tool that is in the Stock
+			double xa = SIMCUT_BIG, xb = -SIMCUT_BIG;
+			for (int e = 0; e < 2; e++)
+			{
+				// within the radius of the axis where the tool stands at an end of the move (CutTilt)
+				double ht = W.H0 - e * W.Dd, qa = -e * W.D[a];
+				double c1 = 2.0 * (qa - ht * W.de), c0 = W.qq - 2.0 * e * W.qD + e * W.DD - ht * ht;
+				if (c2 > 1e-12)
+				{
+					double disc = c1 * c1 - 4.0 * c2 * (c0 - R2);
+					if (!(disc > 0.0)) continue;
+					double sq = sqrt(disc);
+					xa = Min2(xa, (-c1 - sq) / (2.0 * c2));
+					xb = Max2(xb, (-c1 + sq) / (2.0 * c2));
+				}
+				else if (c0 < R2)
+				{
+					xa = -SIMCUT_BIG;
+					xb = SIMCUT_BIG;
+				}
+			}
+			if (strip)
+			{
+				// within the radius of the strip between: no farther from its plane than that, and on its way across the axis
+				double n0 = W.q[0] * nv[0] + W.q[1] * nv[1] + W.q[2] * nv[2], m0 = W.q[0] * mv[0] + W.q[1] * mv[1] + W.q[2] * mv[2];
+				double lo = -SIMCUT_BIG, hi = SIMCUT_BIG;
+				for (int f = 0; f < 2 && lo <= hi; f++)
+				{
+					double p0 = f ? m0 : n0, pe = f ? mv[a] : nv[a], from = f ? 0.0 : -P.R, to = f ? across : P.R;
+					if (fabs(pe) > 1e-12)
+					{
+						double s0 = (from - p0) / pe, s1 = (to - p0) / pe;
+						if (s0 > s1) std::swap(s0, s1);
+						lo = Max2(lo, s0);
+						hi = Min2(hi, s1);
+					}
+					else if (p0 < from || p0 > to) hi = -SIMCUT_BIG;
+				}
+				if (lo <= hi)
+				{
+					xa = Min2(xa, lo);
+					xb = Max2(xb, hi);
+				}
+			}
+			if (fabs(W.de) > 1e-12)
+			{
+				double s0 = (P.t0 - W.H0 + Min2(W.Dd, 0.0)) / W.de, s1 = (P.t1 - W.H0 + Max2(W.Dd, 0.0)) / W.de;
+				if (s0 > s1) std::swap(s0, s1);
+				xa = Max2(xa, s0);
+				xb = Min2(xb, s1);
+			}
+			else if (W.H0 - Max2(W.Dd, 0.0) > P.t1 || W.H0 - Min2(W.Dd, 0.0) < P.t0) continue;
+			if (!(xa < xb)) continue;
+			SimPos fa = L.Fix(A[a] + xa), fb = L.Fix(A[a] + xb);
+			if (!(fa < fb)) continue;
+
+			if ((iu >> SIM_LC_BITS) != at)
+			{
+				at = iu >> SIM_LC_BITS;
+				ch = L.Chunk(at, iv >> SIM_LC_BITS);
+				bch = ch ? NULL : L.BaseChunk(at, iv >> SIM_LC_BITS);
+			}
+			if (ch ? !ch->live : bch && !bch->live)		// no material left in any line of the chunk: on to the next one
+			{
+				iu |= SIM_LC - 1;
+				continue;
+			}
+			SimDex *dex = ch ? &ch->d[SimLines::At(iu, iv)] : NULL;
+			const SimDex *was = dex ? dex : bch ? &bch->d[SimLines::At(iu, iv)] : &L.full;		// the line as it is
+			bool any = false;
+			for (int p = 0; p < was->n && !any; p++) any = was->Lo(p) < fb && was->Hi(p) > fa;
+			if (!any) continue;					// no material where the tool is
+
+			// the heights along the tool that the line passes there during the move, and the slices there
+			double hl = W.H0 + W.de * xa, hr = W.H0 + W.de * xb;
+			double hlo = Max2(Min2(hl, hr) - Max2(W.Dd, 0.0), P.t0), hhi = Min2(Max2(hl, hr) - Min2(W.Dd, 0.0), P.t1);
+			size_t i0 = 0, i1 = SL.size();
+			while (i0 < i1)						// the first slice that reaches above hlo
+			{
+				size_t mid = (i0 + i1) / 2;
+				if (SL[mid].h1 <= hlo) i0 = mid + 1; else i1 = mid;
+			}
+			// the stretch of each slice, in the order of where they begin
+			int m = 0;
+			for (size_t i = i0; i < SL.size() && SL[i].h0 < hhi; i++)
+			{
+				const SimSlice &S = SL[i];
+				double h0 = Max2(S.h0, P.t0), h1 = Min2(S.h1, P.t1);
+				if (!(h0 < h1)) continue;
+				SimSweepEnd lo, hi;
+				if (!SweepStretch(W, h0, h1, S.r0, S.k, S.h0, &lo, &hi)) continue;
+				int j = m++;
+				for (; j > 0 && span[8 * (j - 1)] > lo.x; j--)
+					for (int c = 0; c < 8; c++) span[8 * j + c] = span[8 * (j - 1) + c];
+				double *sp = span + 8 * j;
+				sp[0] = lo.x; sp[1] = hi.x;
+				sp[2] = lo.t; sp[3] = hi.t;
+				sp[4] = lo.what; sp[5] = hi.what;
+				sp[6] = sp[7] = (double)i;
+			}
+			// where they overlap, one stretch
+			int nsp = 0;
+			for (int k = 0; k < m; k++)
+			{
+				double *sp = span + 8 * k, *pp = nsp ? span + 8 * (nsp - 1) : NULL;
+				if (pp && sp[0] <= pp[1] + W.eps)
+				{
+					if (sp[1] > pp[1]) { pp[1] = sp[1]; pp[3] = sp[3]; pp[5] = sp[5]; pp[7] = sp[7]; }
+				}
+				else
+				{
+					if (nsp != k) for (int c = 0; c < 8; c++) span[8 * nsp + c] = sp[c];
+					nsp++;
+				}
+			}
+
+			for (int k = 0; k < nsp; k++)
+			{
+				const double *sp = span + 8 * k;
+				SimPos f0 = L.Fix(A[a] + sp[0]), f1 = L.Fix(A[a] + sp[1]);
+				if (!(f0 < f1)) continue;
+				if (!dex)
+				{
+					// a line that the path has not cut so far: it gets its chunk if the tool reaches the material
+					any = false;
+					for (int p = 0; p < was->n && !any; p++) any = was->Lo(p) < f1 && was->Hi(p) > f0;
+					if (!any) continue;
+					ch = L.MakeChunk(at, iv >> SIM_LC_BITS);
+					dex = &ch->d[SimLines::At(iu, iv)];
+				}
+				// The direction of the surface that is left at each end, out of the material
+				unsigned short dir[2];
+				for (int e = 0; e < 2; e++)
+				{
+					int what = (int)sp[4 + e];
+					if (what == TSWEEP_FACELO) { dir[e] = faceLo; continue; }
+					if (what == TSWEEP_FACEHI) { dir[e] = faceHi; continue; }
+					const SimSlice &S = SL[(size_t)sp[6 + e]];
+					double t = sp[2 + e], w[3];
+					for (int c = 0; c < 3; c++) w[c] = W.q[c] - t * W.D[c];
+					w[a] += sp[e];
+					double h = w[0] * d[0] + w[1] * d[1] + w[2] * d[2];
+					for (int c = 0; c < 3; c++) w[c] -= h * d[c];		// from the axis to the point
+					if (what == TSWEEP_SIDE)
+					{
+						// away from the axis, tilted as the side is (CutTilt)
+						double lift = S.k * (S.r0 + S.k * (h - S.h0));
+						dir[e] = DirCode(lift * d[0] - w[0], lift * d[1] - w[1], lift * d[2] - w[2]);
+						continue;
+					}
+					// A rim on its way leaves a surface along the rim (T = d x w) and along the move: its
+					// direction is T x D, toward the slice, whose corner at the rim lies between the face
+					// (-w) and the side (along d up from the lower rim, down from the upper one)
+					double sg = what == TSWEEP_RIMLO ? 1.0 : -1.0, rho = sqrt(w[0] * w[0] + w[1] * w[1] + w[2] * w[2]);
+					dir[e] = sg > 0.0 ? faceLo : faceHi;
+					if (!(rho > 0.0)) continue;
+					double er[3] = { w[0] / rho, w[1] / rho, w[2] / rho };
+					double T[3] = { d[1] * er[2] - d[2] * er[1], d[2] * er[0] - d[0] * er[2], d[0] * er[1] - d[1] * er[0] };
+					double nr[3] = { T[1] * W.D[2] - T[2] * W.D[1], T[2] * W.D[0] - T[0] * W.D[2], T[0] * W.D[1] - T[1] * W.D[0] };
+					double ks = 1.0 / sqrt(1.0 + S.k * S.k), in[3];
+					for (int c = 0; c < 3; c++) in[c] = -er[c] + sg * ks * (d[c] + S.k * er[c]);
+					double dot = nr[0] * in[0] + nr[1] * in[1] + nr[2] * in[2];
+					if (!(sqrt(nr[0] * nr[0] + nr[1] * nr[1] + nr[2] * nr[2]) > 1e-9 * W.Dlen)) continue;
+					if (dot < 0.0) for (int c = 0; c < 3; c++) nr[c] = -nr[c];
+					dir[e] = DirCode(nr[0], nr[1], nr[2]);
 				}
 				if (dex->Cut(f0, f1, P.flag, dir[0], dir[1], &mem) && !dex->n) ch->live--;
 			}
@@ -4367,6 +4842,7 @@ int CSimCutStock::CutBatch(const std::vector<SimPose> &poses, const std::vector<
 			{
 				if (*quit || G.Over()) return;
 				if (prims[i].kind == PRIM_TILT) CutTilt(G, s, prims[i], v0, v1, buf);
+				else if (prims[i].kind == PRIM_TSWEEP) CutTSweep(G, s, prims[i], v0, v1, buf);
 				else if (prims[i].kind == PRIM_SLOPE) { if (s == 2) CutSlopeZ(G, prims[i], v0, v1, buf); else CutSlopeXY(G, s, prims[i], v0, v1, buf); }
 				else if (s == 2) CutZ(G, prims[i], v0, v1, buf);
 				else CutXY(G, s, prims[i], v0, v1, buf);
@@ -4426,8 +4902,9 @@ int CSimCutStock::CutBatch(const std::vector<SimPose> &poses, const std::vector<
 			P.a[0] = P.b[0];
 			P.a[1] = P.b[1];
 		}
-		// an upright tool is cut exactly along any straight move; a tilted one is pressed in at positions along the move
-		bool stamps = tilt;
+		// an upright tool is cut exactly along any straight move, and so is a tilted one that does not
+		// turn on its way (sweep); one that turns is pressed in at positions along the move (stamps)
+		bool stamps = tilt, sweep = false;
 		P.kind = tilt ? PRIM_TILT : level ? (still ? PRIM_POINT : PRIM_FLAT) : still ? PRIM_PLUNGE : PRIM_SLOPE;
 
 		// nothing of the whole move near the Stock: skip it at once
@@ -4501,10 +4978,34 @@ int CSimCutStock::CutBatch(const std::vector<SimPose> &poses, const std::vector<
 					}
 					if (far2 > reach * reach) reach = sqrt(far2);
 				}
-				double side = sideStep[p.tool], face = 0.75 * gmin;
-				double along = Max2(fabs(dx * dA[0] + dy * dA[1] + dz * dA[2]), fabs(dx * dB[0] + dy * dB[1] + dz * dB[2]));
-				double steps = sqrt(dx * dx + dy * dy + dz * dz) / side + along / face + turn * (P.T->Rmax / face + reach / side);
-				pieces = steps < 2000000.0 ? (int)ceil(steps) : 2000000;
+				// A tool that does not turn on its way (the 4th and 5th axes stand still: the poses give the
+				// same direction at both ends, to the precision of a float) is cut as one sweep, exactly.
+				// It does not turn if no point of it that is in the Stock moves more than a small part of the
+				// distance between the lines of the lattice as it turns.
+				double Dm[3] = { P.b[0] - P.a[0], P.b[1] - P.a[1], P.b[2] - P.a[2] };
+				double moved = sqrt(Dm[0] * Dm[0] + Dm[1] * Dm[1] + Dm[2] * Dm[2]);
+				if (turn * (P.T->Rmax + reach) < 0.05 * gmin && moved > gmin / SIM_ONE)
+				{
+					double dm[3] = { dA[0] + dB[0], dA[1] + dB[1], dA[2] + dB[2] };
+					double lm = sqrt(dm[0] * dm[0] + dm[1] * dm[1] + dm[2] * dm[2]);
+					for (int a = 0; a < 3; a++) P.d[a] = dm[a] / lm;
+					P.kind = PRIM_TSWEEP;
+					sweep = true;
+					stamps = false;
+					SimPrim S = P;
+					if (!G.MakePrim(S)) continue;		// nothing of the whole move near the Stock
+					// a long slanted move in pieces, as an upright tool's (each piece has few lines around it that it does not reach)
+					double m0 = fabs(Dm[0]), m1 = fabs(Dm[1]), m2 = fabs(Dm[2]);
+					double longer = Max2(m0, Max2(m1, m2)), middle = Max2(Min2(m0, m1), Min2(Max2(m0, m1), m2));
+					if (middle > 4.0 * S.R) pieces = (int)ceil(longer / (8.0 * S.R));
+				}
+				else
+				{
+					double side = sideStep[p.tool], face = 0.75 * gmin;
+					double along = Max2(fabs(dx * dA[0] + dy * dA[1] + dz * dA[2]), fabs(dx * dB[0] + dy * dB[1] + dz * dB[2]));
+					double steps = sqrt(dx * dx + dy * dy + dz * dz) / side + along / face + turn * (P.T->Rmax / face + reach / side);
+					pieces = steps < 2000000.0 ? (int)ceil(steps) : 2000000;
+				}
 			}
 		}
 		else if (P.kind == PRIM_FLAT || P.kind == PRIM_SLOPE)
@@ -4526,7 +5027,7 @@ int CSimCutStock::CutBatch(const std::vector<SimPose> &poses, const std::vector<
 				Q.b[a] = m == pieces ? P.b[a] : A[a] + f1 * (P.b[a] - A[a]);
 				Q.a[a] = stamps ? Q.b[a] : m == 1 ? A[a] : A[a] + f0 * (P.b[a] - A[a]);
 			}
-			if (tilt)
+			if (tilt && !sweep)
 			{
 				// the direction of the tool at this position
 				double sn = sin(turn), wa = 0.0, wb = 1.0;
