@@ -1,0 +1,16 @@
+(made up for check_kinscan.py: after a switch at an angle, an incremental move; after one at zero, none)
+G21 G90 G1 F100 X0 Y0 Z0
+M428
+G1 A20 C45
+M429
+G91 G1 X5
+G1 Y5
+G90 G1 X0 Y0
+G1 X1 Y1 Z1
+G1 X2
+M428
+G1 X3 Y0 Z0 A0 C0
+M429
+G91 G1 X1
+G90 G1 X0 Y0 Z0
+M2

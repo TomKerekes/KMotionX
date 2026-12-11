@@ -1,0 +1,11 @@
+(item 6 third test program of the live probe: the type a parse starts with, and a type the module does not have)
+(debug, start: kins #<_kins_type> at x #<_x> y #<_y> z #<_z> a #<_a> c #<_c>)
+G21 G90
+G1 X20 F600
+G13.1
+(debug, after G13.1: kins #<_kins_type> at x #<_x> y #<_y> z #<_z>)
+G1 X21
+G12.1 P3
+(debug, after G12.1 P3: kins #<_kins_type>)
+G1 X22
+M2

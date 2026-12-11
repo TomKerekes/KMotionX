@@ -1,0 +1,5 @@
+o<change_m6> sub
+(the machine's own tool change sequence goes here)
+M6 (inside its own remap: the built-in M6)
+o<change_m6> endsub
+M2

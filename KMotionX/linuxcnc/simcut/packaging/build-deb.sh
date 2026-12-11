@@ -54,7 +54,9 @@ make -C "$work/src" KMOTIONX_DIR="$KMOTIONX_DIR" >"$work/build.log" 2>&1 || { ca
 module=$(ls "$work"/src/kmotion_simcut.*.so)
 
 install -d "$lib/pictures" "$lib/ToolImages" "$doc/examples" "$root/DEBIAN"
-install -m 644 "$simcut/stock_rc.py" "$simcut/kmotion_stock.py" "$simcut/gmoccapy_stock.py" "$simcut/axis_stock.py" "$lib/"
+install -m 644 "$simcut/stock_rc.py" "$simcut/kmotion_stock.py" "$simcut/kmotion_machine.py" "$simcut/gmoccapy_stock.py" "$simcut/axis_stock.py" "$lib/"
+# the kinematics read from the ini and HAL files' text: a module of its own, taken when it is there
+[ ! -f "$simcut/kmotion_kinscan.py" ] || install -m 644 "$simcut/kmotion_kinscan.py" "$lib/"
 install -m 755 "$simcut/tool_dialog.py" "$simcut/tool_image.py" "$lib/"
 install -m 644 "$module" "$lib/"
 strip --strip-unneeded "$lib"/kmotion_simcut.*.so
@@ -63,6 +65,8 @@ install -m 644 "$KMOTIONX_DIR"/KMotion/Data/ToolImages/*.wrl "$lib/ToolImages/"
 install -m 644 "$here/README.md" "$doc/README.md"
 install -m 644 "$here/copyright" "$doc/copyright"
 install -m 644 "$simcut/stock-demo.ngc" "$simcut/3D_Chips with stock.ngc" "$doc/examples/"
+# the programs for machines with rotary axes (demos/make_demos.py writes them)
+install -m 644 "$simcut"/demos/*.ngc "$doc/examples/"
 gzip -9n <"$here/changelog" >"$doc/changelog.Debian.gz"
 chmod 644 "$doc/changelog.Debian.gz"
 
@@ -71,6 +75,36 @@ chmod 644 "$doc/changelog.Debian.gz"
 cp "$simcut/check.py" "$work/check.py"
 ( cd "$work" && PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="$lib" python3 "$work/check.py" >"$work/check.log" 2>&1 ) \
     || { cat "$work/check.log" >&2; echo "build-deb.sh: the built module fails its check" >&2; exit 1; }
+# ... the staged machine model agrees with the formulas of LinuxCNC's kinematics (check_machine.py:
+# numpy only, a few seconds; it too puts its own folder first on the path, so a copy of it and of
+# what it reads, away from the working tree's kmotion_machine.py)
+mkdir -p "$work/tests/data"
+cp "$simcut/check_machine.py" "$work/"
+cp "$simcut/tests/check_reference.py" "$work/tests/"
+cp "$simcut"/tests/data/live-*.json "$work/tests/data/"
+( cd "$work" && PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="$lib" python3 "$work/check_machine.py" >"$work/machine.log" 2>&1 ) \
+    || { cat "$work/machine.log" >&2; echo "build-deb.sh: the staged machine model fails its check" >&2; exit 1; }
+# ... and every staged Python file is one this Python can read, with each of the Stock's own modules
+# that it imports staged beside it (a file left off the install lines above stops the build here)
+PYTHONDONTWRITEBYTECODE=1 python3 - "$simcut" "$lib" >"$work/files.log" 2>&1 <<'EOF' \
+    || { cat "$work/files.log" >&2; echo "build-deb.sh: the staged Python files are not whole" >&2; exit 1; }
+import ast, glob, os, sys
+tree, lib = sys.argv[1:3]
+missing = set()
+for path in sorted(glob.glob(os.path.join(lib, "*.py"))):
+    for node in ast.walk(ast.parse(open(path).read(), path)):
+        names = []
+        if isinstance(node, ast.Import):
+            names = [a.name for a in node.names]
+        elif isinstance(node, ast.ImportFrom) and not node.level:
+            names = [node.module or ""]
+        for name in names:
+            top = name.split(".")[0]
+            if os.path.exists(os.path.join(tree, top + ".py")) and not os.path.exists(os.path.join(lib, top + ".py")):
+                missing.add("%s imports %s, which was not staged" % (os.path.basename(path), top))
+if missing:
+    sys.exit("; ".join(sorted(missing)))
+EOF
 
 # the libraries the engine needs, as the system's packages name them
 mkdir "$work/debian"

@@ -1,0 +1,87 @@
+; die-xyzac.ngc - a die: a cube gets its pips on five faces
+; A demo of the Dynomotion Cut Simulator. Written by make_demos.py: change that, not this file.
+;
+; The part: a cube of 30 mm with the work origin in its middle. One pip goes into the
+;   top. Then the cube tips over and turns, and its four sides get 2, 3, 5 and 4
+;   pips: opposite sides add up to seven, as on a die. The six would be on the
+;   face the cube stands on. A pip is a plunge of a 5 mm end mill, 2 mm deep.
+;
+; The machine: X Y Z are the slides (trivkins); table A lies along X and carries table C, along Z.
+; Its ini file needs:   [CUT_SIMULATOR]
+;                       ROTARY_TABLE = A C
+;                       ROTARY_A = X 300 200 -100
+;                       ROTARY_C = Z 300 200 -100
+; Made for the configuration sim.gmoccapy-xyzac-tables, a copy of LinuxCNC's sim/gmoccapy/gmoccapy_XYZAC.ini
+; with these lines: tool 5 is 5 mm across, G54 is at X300 Y200 Z-100.
+; The two lines ROTARY_A and ROTARY_C give the axes by a point in machine coordinates;
+; G54 is preset to that point, so the cube's middle is on both axes. Without the
+; two lines both axes go through the work origin, wherever G54 is.
+; The program moves between X-7.5 and 7.5, Y-7.5 and 7.5, Z13 and 45.
+G21 G90 G94 G17 G40 G49 G54 G64 P0.01
+(WORKPIECE,BOX,UNITS=MM,XMIN=-15,YMIN=-15,ZMIN=-15,XMAX=15,YMAX=15,ZMAX=15)
+T5 M6
+G43 H5
+S3000 M3
+G0 Z45
+G0 X0 Y0 A0 C0
+; the top: 1
+G0 Z18
+G1 Z13 F200
+G0 Z45
+; the side at +Y: 2
+G0 A-90
+G0 X7.5 Y-7.5 Z18
+G1 Z13
+G0 Z18
+G0 X-7.5 Y7.5
+G1 Z13
+G0 Z18
+G0 X0 Y0 Z45
+; the side at -X: 3
+G0 C90
+G0 X7.5 Y-7.5 Z18
+G1 Z13
+G0 Z18
+G0 X0 Y0
+G1 Z13
+G0 Z18
+G0 X-7.5 Y7.5
+G1 Z13
+G0 Z18
+G0 X0 Y0 Z45
+; the side at -Y: 5
+G0 C180
+G0 X7.5 Y-7.5 Z18
+G1 Z13
+G0 Z18
+G0 X-7.5 Y7.5
+G1 Z13
+G0 Z18
+G0 X7.5
+G1 Z13
+G0 Z18
+G0 X-7.5 Y-7.5
+G1 Z13
+G0 Z18
+G0 X0 Y0
+G1 Z13
+G0 Z45
+; the side at +X: 4
+G0 C270
+G0 X7.5 Y-7.5 Z18
+G1 Z13
+G0 Z18
+G0 X-7.5 Y7.5
+G1 Z13
+G0 Z18
+G0 X7.5
+G1 Z13
+G0 Z18
+G0 X-7.5 Y-7.5
+G1 Z13
+G0 Z18
+G0 X0 Y0 Z45
+; every axis back to zero
+G0 A0 C0
+M5
+M2

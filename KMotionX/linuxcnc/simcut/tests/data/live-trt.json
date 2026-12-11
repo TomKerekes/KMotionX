@@ -1,0 +1,652 @@
+{
+"what": "status snapshots of a running LinuxCNC (master 8dd7b3bffd, 2026-12-07): the live probe's run1-trt.drive.jsonl, cut to label, kinematics type, position (X Y Z A B C), joints, tool offset and the module's pins as HAL had them",
+"module": "xyzac-trt-kins",
+"snapshots": [
+{
+"label": "start-up, before anything was sent",
+"kins_type": 0,
+"position": [
+0.0,
+0.0,
+0.0,
+0.0,
+0.0,
+0.0
+],
+"joints": [
+0.0,
+0.0,
+0.0,
+0.0,
+0.0
+],
+"tool_offset": [
+0.0,
+0.0,
+0.0
+],
+"pins": {
+"xyzac-trt-kins.conventional-directions": false,
+"xyzac-trt-kins.tool-offset": 0.0,
+"xyzac-trt-kins.x-offset": 0.0,
+"xyzac-trt-kins.x-rot-point": 0.0,
+"xyzac-trt-kins.y-offset": 20.0,
+"xyzac-trt-kins.y-rot-point": 0.0,
+"xyzac-trt-kins.z-offset": 10.0,
+"xyzac-trt-kins.z-rot-point": 0.0
+}
+},
+{
+"label": "out of estop, on, all joints homed",
+"kins_type": 0,
+"position": [
+0.0,
+0.0,
+0.0,
+0.0,
+0.0,
+0.0
+],
+"joints": [
+0.0,
+0.0,
+0.0,
+0.0,
+0.0
+],
+"tool_offset": [
+0.0,
+0.0,
+0.0
+],
+"pins": {
+"xyzac-trt-kins.conventional-directions": false,
+"xyzac-trt-kins.tool-offset": 0.0,
+"xyzac-trt-kins.x-offset": 0.0,
+"xyzac-trt-kins.x-rot-point": 0.0,
+"xyzac-trt-kins.y-offset": 20.0,
+"xyzac-trt-kins.y-rot-point": 0.0,
+"xyzac-trt-kins.z-offset": 10.0,
+"xyzac-trt-kins.z-rot-point": 0.0
+}
+},
+{
+"label": "M429 (identity) at home",
+"kins_type": 0,
+"position": [
+0.0,
+0.0,
+0.0,
+0.0,
+0.0,
+0.0
+],
+"joints": [
+0.0,
+0.0,
+0.0,
+0.0,
+0.0
+],
+"tool_offset": [
+0.0,
+0.0,
+0.0
+],
+"pins": {
+"xyzac-trt-kins.conventional-directions": false,
+"xyzac-trt-kins.tool-offset": 0.0,
+"xyzac-trt-kins.x-offset": 0.0,
+"xyzac-trt-kins.x-rot-point": 0.0,
+"xyzac-trt-kins.y-offset": 20.0,
+"xyzac-trt-kins.y-rot-point": 0.0,
+"xyzac-trt-kins.z-offset": 10.0,
+"xyzac-trt-kins.z-rot-point": 0.0
+}
+},
+{
+"label": "identity, pose 1: G53 G0 X10 Y20 Z5 A30 C45",
+"kins_type": 0,
+"position": [
+10.0,
+20.0,
+5.0,
+30.0,
+0.0,
+45.0
+],
+"joints": [
+10.0,
+20.0,
+5.0,
+30.0,
+45.0
+],
+"tool_offset": [
+0.0,
+0.0,
+0.0
+],
+"pins": {
+"xyzac-trt-kins.conventional-directions": false,
+"xyzac-trt-kins.tool-offset": 0.0,
+"xyzac-trt-kins.x-offset": 0.0,
+"xyzac-trt-kins.x-rot-point": 0.0,
+"xyzac-trt-kins.y-offset": 20.0,
+"xyzac-trt-kins.y-rot-point": 0.0,
+"xyzac-trt-kins.z-offset": 10.0,
+"xyzac-trt-kins.z-rot-point": 0.0
+}
+},
+{
+"label": "M428 (TCP) at the joints of pose 1",
+"kins_type": 1,
+"position": [
+19.445436482630058,
+5.303300858899108,
+5.669872981077806,
+30.0,
+0.0,
+45.0
+],
+"joints": [
+10.0,
+20.0,
+5.0,
+30.0,
+45.0
+],
+"tool_offset": [
+0.0,
+0.0,
+0.0
+],
+"pins": {
+"xyzac-trt-kins.conventional-directions": false,
+"xyzac-trt-kins.tool-offset": 0.0,
+"xyzac-trt-kins.x-offset": 0.0,
+"xyzac-trt-kins.x-rot-point": 0.0,
+"xyzac-trt-kins.y-offset": 20.0,
+"xyzac-trt-kins.y-rot-point": 0.0,
+"xyzac-trt-kins.z-offset": 10.0,
+"xyzac-trt-kins.z-rot-point": 0.0
+}
+},
+{
+"label": "M430 (type 2, userk) at the joints of pose 1",
+"kins_type": 2,
+"position": [
+10.0,
+20.0,
+5.0,
+30.0,
+0.0,
+45.0
+],
+"joints": [
+10.0,
+20.0,
+5.0,
+30.0,
+45.0
+],
+"tool_offset": [
+0.0,
+0.0,
+0.0
+],
+"pins": {
+"xyzac-trt-kins.conventional-directions": false,
+"xyzac-trt-kins.tool-offset": 0.0,
+"xyzac-trt-kins.x-offset": 0.0,
+"xyzac-trt-kins.x-rot-point": 0.0,
+"xyzac-trt-kins.y-offset": 20.0,
+"xyzac-trt-kins.y-rot-point": 0.0,
+"xyzac-trt-kins.z-offset": 10.0,
+"xyzac-trt-kins.z-rot-point": 0.0
+}
+},
+{
+"label": "M428 again after M430",
+"kins_type": 1,
+"position": [
+19.445436482630058,
+5.303300858899108,
+5.669872981077806,
+30.0,
+0.0,
+45.0
+],
+"joints": [
+10.0,
+20.0,
+5.0,
+30.0,
+45.0
+],
+"tool_offset": [
+0.0,
+0.0,
+0.0
+],
+"pins": {
+"xyzac-trt-kins.conventional-directions": false,
+"xyzac-trt-kins.tool-offset": 0.0,
+"xyzac-trt-kins.x-offset": 0.0,
+"xyzac-trt-kins.x-rot-point": 0.0,
+"xyzac-trt-kins.y-offset": 20.0,
+"xyzac-trt-kins.y-rot-point": 0.0,
+"xyzac-trt-kins.z-offset": 10.0,
+"xyzac-trt-kins.z-rot-point": 0.0
+}
+},
+{
+"label": "M429 (identity) again at the joints of pose 1",
+"kins_type": 0,
+"position": [
+10.0,
+20.0,
+5.0,
+30.0,
+0.0,
+45.0
+],
+"joints": [
+10.0,
+20.0,
+5.0,
+30.0,
+45.0
+],
+"tool_offset": [
+0.0,
+0.0,
+0.0
+],
+"pins": {
+"xyzac-trt-kins.conventional-directions": false,
+"xyzac-trt-kins.tool-offset": 0.0,
+"xyzac-trt-kins.x-offset": 0.0,
+"xyzac-trt-kins.x-rot-point": 0.0,
+"xyzac-trt-kins.y-offset": 20.0,
+"xyzac-trt-kins.y-rot-point": 0.0,
+"xyzac-trt-kins.z-offset": 10.0,
+"xyzac-trt-kins.z-rot-point": 0.0
+}
+},
+{
+"label": "T2 M6 done, no G43 yet",
+"kins_type": 0,
+"position": [
+10.0,
+20.0,
+5.0,
+30.0,
+0.0,
+45.0
+],
+"joints": [
+10.0,
+20.0,
+5.0,
+30.0,
+45.0
+],
+"tool_offset": [
+0.0,
+0.0,
+0.0
+],
+"pins": {
+"xyzac-trt-kins.conventional-directions": false,
+"xyzac-trt-kins.tool-offset": 0.0,
+"xyzac-trt-kins.x-offset": 0.0,
+"xyzac-trt-kins.x-rot-point": 0.0,
+"xyzac-trt-kins.y-offset": 20.0,
+"xyzac-trt-kins.y-rot-point": 0.0,
+"xyzac-trt-kins.z-offset": 10.0,
+"xyzac-trt-kins.z-rot-point": 0.0
+}
+},
+{
+"label": "identity, pose 1, G43 with T2",
+"kins_type": 0,
+"position": [
+10.0,
+20.0,
+5.0,
+30.0,
+0.0,
+45.0
+],
+"joints": [
+10.0,
+20.0,
+5.0,
+30.0,
+45.0
+],
+"tool_offset": [
+0.0,
+0.0,
+15.0
+],
+"pins": {
+"xyzac-trt-kins.conventional-directions": false,
+"xyzac-trt-kins.tool-offset": 15.0,
+"xyzac-trt-kins.x-offset": 0.0,
+"xyzac-trt-kins.x-rot-point": 0.0,
+"xyzac-trt-kins.y-offset": 20.0,
+"xyzac-trt-kins.y-rot-point": 0.0,
+"xyzac-trt-kins.z-offset": 10.0,
+"xyzac-trt-kins.z-rot-point": 0.0
+}
+},
+{
+"label": "M428 (TCP) at the joints of pose 1, G43 with T2",
+"kins_type": 1,
+"position": [
+14.142135623730951,
+1.7763568394002505e-15,
+7.679491924311225,
+30.0,
+0.0,
+45.0
+],
+"joints": [
+10.0,
+20.0,
+5.0,
+30.0,
+45.0
+],
+"tool_offset": [
+0.0,
+0.0,
+15.0
+],
+"pins": {
+"xyzac-trt-kins.conventional-directions": false,
+"xyzac-trt-kins.tool-offset": 15.0,
+"xyzac-trt-kins.x-offset": 0.0,
+"xyzac-trt-kins.x-rot-point": 0.0,
+"xyzac-trt-kins.y-offset": 20.0,
+"xyzac-trt-kins.y-rot-point": 0.0,
+"xyzac-trt-kins.z-offset": 10.0,
+"xyzac-trt-kins.z-rot-point": 0.0
+}
+},
+{
+"label": "M429 (identity) at the joints of pose 1, G43",
+"kins_type": 0,
+"position": [
+10.0,
+20.0,
+5.0,
+30.0,
+0.0,
+45.0
+],
+"joints": [
+10.0,
+20.0,
+5.0,
+30.0,
+45.0
+],
+"tool_offset": [
+0.0,
+0.0,
+15.0
+],
+"pins": {
+"xyzac-trt-kins.conventional-directions": false,
+"xyzac-trt-kins.tool-offset": 15.0,
+"xyzac-trt-kins.x-offset": 0.0,
+"xyzac-trt-kins.x-rot-point": 0.0,
+"xyzac-trt-kins.y-offset": 20.0,
+"xyzac-trt-kins.y-rot-point": 0.0,
+"xyzac-trt-kins.z-offset": 10.0,
+"xyzac-trt-kins.z-rot-point": 0.0
+}
+},
+{
+"label": "identity, pose 2: G53 G0 X-15 Y25 Z-10 A-40 C120, G43",
+"kins_type": 0,
+"position": [
+-15.0,
+25.0,
+-10.0,
+-40.0,
+0.0,
+120.0
+],
+"joints": [
+-15.0,
+25.0,
+-10.0,
+-40.0,
+120.0
+],
+"tool_offset": [
+0.0,
+0.0,
+15.0
+],
+"pins": {
+"xyzac-trt-kins.conventional-directions": false,
+"xyzac-trt-kins.tool-offset": 15.0,
+"xyzac-trt-kins.x-offset": 0.0,
+"xyzac-trt-kins.x-rot-point": 0.0,
+"xyzac-trt-kins.y-offset": 20.0,
+"xyzac-trt-kins.y-rot-point": 0.0,
+"xyzac-trt-kins.z-offset": 10.0,
+"xyzac-trt-kins.z-rot-point": 0.0
+}
+},
+{
+"label": "M428 (TCP) at the joints of pose 2, G43",
+"kins_type": 1,
+"position": [
+47.62104178945815,
+-10.17351322054529,
+1.4023825392684657,
+-40.0,
+0.0,
+120.0
+],
+"joints": [
+-15.000000000000002,
+25.0,
+-9.999999999999993,
+-40.0,
+120.0
+],
+"tool_offset": [
+0.0,
+0.0,
+15.0
+],
+"pins": {
+"xyzac-trt-kins.conventional-directions": false,
+"xyzac-trt-kins.tool-offset": 15.0,
+"xyzac-trt-kins.x-offset": 0.0,
+"xyzac-trt-kins.x-rot-point": 0.0,
+"xyzac-trt-kins.y-offset": 20.0,
+"xyzac-trt-kins.y-rot-point": 0.0,
+"xyzac-trt-kins.z-offset": 10.0,
+"xyzac-trt-kins.z-rot-point": 0.0
+}
+},
+{
+"label": "TCP, rotaries turned by MDI 'G0 A10 C-30' (pose 3), G43",
+"kins_type": 1,
+"position": [
+47.62104178945815,
+-10.17351322054529,
+1.4023825392684657,
+10.0,
+0.0,
+-30.0
+],
+"joints": [
+36.15427533407848,
+-27.723926656500392,
+-7.376664641619456,
+10.0,
+-30.0
+],
+"tool_offset": [
+0.0,
+0.0,
+15.0
+],
+"pins": {
+"xyzac-trt-kins.conventional-directions": false,
+"xyzac-trt-kins.tool-offset": 15.0,
+"xyzac-trt-kins.x-offset": 0.0,
+"xyzac-trt-kins.x-rot-point": 0.0,
+"xyzac-trt-kins.y-offset": 20.0,
+"xyzac-trt-kins.y-rot-point": 0.0,
+"xyzac-trt-kins.z-offset": 10.0,
+"xyzac-trt-kins.z-rot-point": 0.0
+}
+},
+{
+"label": "M429 (identity) at the joints of pose 3, G43",
+"kins_type": 0,
+"position": [
+36.15427533407848,
+-27.72392665650039,
+-7.376664641619456,
+10.0,
+0.0,
+-30.0
+],
+"joints": [
+36.15427533407848,
+-27.723926656500392,
+-7.376664641619456,
+10.0,
+-30.0
+],
+"tool_offset": [
+0.0,
+0.0,
+15.0
+],
+"pins": {
+"xyzac-trt-kins.conventional-directions": false,
+"xyzac-trt-kins.tool-offset": 15.0,
+"xyzac-trt-kins.x-offset": 0.0,
+"xyzac-trt-kins.x-rot-point": 0.0,
+"xyzac-trt-kins.y-offset": 20.0,
+"xyzac-trt-kins.y-rot-point": 0.0,
+"xyzac-trt-kins.z-offset": 10.0,
+"xyzac-trt-kins.z-rot-point": 0.0
+}
+},
+{
+"label": "identity, pose 3, G49",
+"kins_type": 0,
+"position": [
+36.15427533407848,
+-27.72392665650039,
+-7.376664641619456,
+10.0,
+0.0,
+-30.0
+],
+"joints": [
+36.15427533407848,
+-27.723926656500392,
+-7.376664641619456,
+10.0,
+-30.0
+],
+"tool_offset": [
+0.0,
+0.0,
+0.0
+],
+"pins": {
+"xyzac-trt-kins.conventional-directions": false,
+"xyzac-trt-kins.tool-offset": 0.0,
+"xyzac-trt-kins.x-offset": 0.0,
+"xyzac-trt-kins.x-rot-point": 0.0,
+"xyzac-trt-kins.y-offset": 20.0,
+"xyzac-trt-kins.y-rot-point": 0.0,
+"xyzac-trt-kins.z-offset": 10.0,
+"xyzac-trt-kins.z-rot-point": 0.0
+}
+},
+{
+"label": "M428 (TCP) at the joints of pose 3, G49",
+"kins_type": 1,
+"position": [
+46.318680456956166,
+-7.917757222838755,
+1.1744988344515885,
+10.0,
+0.0,
+-30.0
+],
+"joints": [
+36.15427533407848,
+-27.723926656500392,
+-7.376664641619456,
+10.0,
+-30.0
+],
+"tool_offset": [
+0.0,
+0.0,
+0.0
+],
+"pins": {
+"xyzac-trt-kins.conventional-directions": false,
+"xyzac-trt-kins.tool-offset": 0.0,
+"xyzac-trt-kins.x-offset": 0.0,
+"xyzac-trt-kins.x-rot-point": 0.0,
+"xyzac-trt-kins.y-offset": 20.0,
+"xyzac-trt-kins.y-rot-point": 0.0,
+"xyzac-trt-kins.z-offset": 10.0,
+"xyzac-trt-kins.z-rot-point": 0.0
+}
+},
+{
+"label": "M429 (identity) at the end",
+"kins_type": 0,
+"position": [
+36.15427533407848,
+-27.72392665650039,
+-7.376664641619456,
+10.0,
+0.0,
+-30.0
+],
+"joints": [
+36.15427533407848,
+-27.723926656500392,
+-7.376664641619456,
+10.0,
+-30.0
+],
+"tool_offset": [
+0.0,
+0.0,
+0.0
+],
+"pins": {
+"xyzac-trt-kins.conventional-directions": false,
+"xyzac-trt-kins.tool-offset": 0.0,
+"xyzac-trt-kins.x-offset": 0.0,
+"xyzac-trt-kins.x-rot-point": 0.0,
+"xyzac-trt-kins.y-offset": 20.0,
+"xyzac-trt-kins.y-rot-point": 0.0,
+"xyzac-trt-kins.z-offset": 10.0,
+"xyzac-trt-kins.z-rot-point": 0.0
+}
+}
+]
+}

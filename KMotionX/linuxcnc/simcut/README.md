@@ -23,6 +23,15 @@ file serves KMotionCNC. `SimCut_LinuxCNC_Handoff.md` beside it describes the eng
   preview's geometry and the machine's status, draws what the engine hands over.
   `kmotion_stock.install(widget, inifile)` is all a GUI has to call.
 - `stock_rc.py` - does that call as the GUI's `[DISPLAY] USER_COMMAND_FILE`.
+- `kmotion_machine.py` - the model of a machine with rotary axes and the numeric core of the
+  poses; numpy only (no LinuxCNC, GUI or engine). The machines of LinuxCNC's seven kinematics
+  modules with rotary joints from their HAL pins, machines described in the ini file, KMotionCNC's
+  rule; from the preview's record to the poses the engine cuts with (`Plan`, `map_poses`,
+  `map_tail`), the X Y Z across a change of the kinematics type (`timeline`, `resynchronise`),
+  the space a run is followed in. Its docstring lists what it offers.
+- `kmotion_kinscan.py` - the walk of a program's text for its changes of the kinematics type,
+  through subroutine files, `REMAP` bodies, conditions and loops (`scan`), and the laying of the
+  walk on the preview's record (`lay`). Standard library only.
 - `gmoccapy_stock.py` - under gmoccapy, two toggles under the preview beside the dimensions
   toggle, the Stock and the program's path lines shown or hidden (KMotionCNC's Stock and Paths;
   kept as `view_stock` and `view_paths` in gmoccapy's preferences), and two buttons on the tool table page: **Tool image...**
@@ -36,7 +45,38 @@ file serves KMotionCNC. `SimCut_LinuxCNC_Handoff.md` beside it describes the eng
 - `packaging/` - the Debian package: `build-deb.sh`, the control file, the user's `README.md`.
 - `check.py`, `check_feed.py`, `check_ui.py` - `make check`, `make check-feed` (the Stock fed by
   LinuxCNC's interpreter and by made-up previews, without a display; LinuxCNC stopped) and
-  `make check-ui` (the dialogs' and menus' logic). `LINUXCNC_DIR=...` names another LinuxCNC tree.
+  `make check-ui` (the dialogs' and menus' logic, the executed path and the tool drawn in an
+  offscreen GL context, the trunnion through the real drawing path). `LINUXCNC_DIR=...` names
+  another LinuxCNC tree.
+- `check_machine.py` (`make check-machine`) - the model against the verified formulas of
+  LinuxCNC's modules (`tests/check_reference.py`, frozen), described machines against the modules
+  they describe, the sense of an axis by hand, the live probe's snapshots of a running LinuxCNC.
+- `check_poses.py` (`make check-poses`) - from the record to the poses and to the shapes the
+  engine cuts: the renderer's cut of a turning move, release 0.1.2's rule unchanged, pieces, X Y
+  Z across a change of type against LinuxCNC's compiled modules and its sample `test_3`, the
+  switching demo against a logged run, and the demos' shapes (`python3 check_poses.py 6d`).
+- `check_follow.py` (`make check-follow`) - `kmotion_stock.py` itself with stand-ins for
+  LinuxCNC: which machine an ini file gives and what is said, word for word; the follower of a run
+  replayed on a run a real LinuxCNC logged, in every clock of the GUI's timer; a run correcting
+  the text; machines without a rotary letter to the bit as release 0.1.2, and build 1's machines
+  as its frozen copy (`dist/5axis/verified`).
+- `check_kinscan.py` (`make check-kinscan`) - the walk of the text, on LinuxCNC's sample programs
+  and on made-up ones whose expected lines are worked by hand.
+- `tests/` - `check_reference.py` (the frozen formulas and release 0.1.2's functions), `data/`
+  (records and runs of a real LinuxCNC, the live probe's snapshots, the demos' records,
+  `switch-oracle.npz`: the compiled modules' numbers for `check-poses`), `kins/` (`make
+  check-modules`: LinuxCNC's own kinematics modules compiled unchanged from `LINUXCNC_SRC` and
+  held against the model; not part of `make check`), `kinscan/` (the files the walk is tested on;
+  `SOURCES.txt` says where each comes from).
+- `demos/` - the programs for machines with rotary axes, each with a `WORKPIECE` comment and its
+  setup in its first lines: `bar-helix-xyza.ngc` (one table, wrapped), `die-xyzac.ngc` (two
+  tables, indexed), `pocket-a90-xyzac.ngc` and `pocket-tcp-xyzac.ngc` (xyzac-trt-kins under each
+  type), and LinuxCNC's samples with a block (`boat-xyzac-stock.ngc`, `boat-xyzbc-stock.ngc`,
+  `xyzac_switchkins_cut.ngc`, `xyzab-tdr-stock.ngc`). `make_demos.py` writes them all
+  (`--check`: the files are what it writes); `record_demos.py` makes their records with
+  LinuxCNC's own preview parse into `tests/data/demo-records.npz` (run it, with no LinuxCNC
+  running, after a change to a table module's program). The package installs every `demos/*.ngc`
+  as an example.
 - `3D_Chips with stock.ngc` - LinuxCNC's 3D Chips sample with a `WORKPIECE` comment: a 100 x 100
   x 40 mm block cut with T2, a 1/4 inch ball nose, then a slot round its base with T3, a T-slot
   cutter. The block's top is at Z-50 and the rapids at Z-40 (tool tip), so with the work offset
@@ -72,6 +112,11 @@ file serves KMotionCNC. `SimCut_LinuxCNC_Handoff.md` beside it describes the eng
    ;STOCK_PIECE = 0.05             ; a move longer than this (machine units) is cut in pieces of it, so the cut follows the tool along it
    ;STOCK_TOOL_SHAPE = 1           ; the tool marker drawn from the tool's image (0: LinuxCNC's cone or cylinder)
    ;STOCK_DONE_PATH = 1            ; the path the run has executed, drawn over the program's lines (0: not)
+   ;ROTARY_TABLE = A C             ; the rotary axes that turn the work, machine to work (4 to 6 axes, below)
+   ;ROTARY_HEAD = B                ; those that turn the spindle, ram to spindle
+   ;ROTARY_A = X 0 50 30           ; an axis: direction (-X: the other sense), then a point of it or ORIGIN
+   ;ROTARY_XYZ = AUTO              ; what X Y Z are: TIP, SLIDES, or AUTO (by the machine and its kinematics type)
+   ;STOCK_ANGLE = 2                ; degrees a piece of a turning move turns at most (0.25 to 10)
    ```
 
    `configs/kmotion-sim` (AXIS), `configs/kmotion-minirouter` and `configs/kmotion-3link`
@@ -97,11 +142,29 @@ file serves KMotionCNC. `SimCut_LinuxCNC_Handoff.md` beside it describes the eng
    before the first move), and the preview's outline is corrected with it. A comment can also say
    so itself: `(WORKPIECE,BOX,UNITS=MM,XMIN=-50,...)` (UNITS=MM or UNITS=INCH, LinuxCNC's key).
 
-   LinuxCNC reads the comment in the coordinate system active at that line (G5x, G92), so the
-   block moves with the work offset - unlike KMotionCNC's Stock, which is fixed in machine
-   coordinates. A cylinder or tube is taken by its bounding box. Without the comment the block
-   is the ini file's `STOCK_BOX` (machine coordinates), else a Stock file, else nothing is drawn
-   and a message says so once.
+   Every `WORKPIECE` comment of the program counts, as in LinuxCNC's preview: the Stock is the
+   union of them, each a box, a cylinder or a tube exactly (its round faces are round, a tube's
+   bore is empty), for example
+
+   ```
+   (WORKPIECE,BOX,XMIN=0,YMIN=0,ZMIN=-1,XMAX=2,YMAX=1,ZMAX=0)
+   (WORKPIECE,CYLINDER,AXIS=Z,X=4,Y=0.5,ZMIN=-1,ZMAX=0,OD=1.5)
+   (WORKPIECE,TUBE,AXIS=X,Y=3,Z=-0.5,XMIN=0,XMAX=4,OD=1,ID=0.5)
+   ```
+
+   (LinuxCNC master's keys are `OD` and `ID`; the first form of the comments, in some builds of
+   2.10, said `DIAMETER` and `INNER_DIAMETER`. The Stock reads both, but LinuxCNC drops a comment
+   whose diameter it does not find under its own key, and then neither its preview nor the Stock
+   has that piece. Both at once, `OD=1.5,DIAMETER=1.5`, work with either; LinuxCNC warns of the
+   key it does not know.)
+
+   LinuxCNC reads each comment in the coordinate system active at its line (G5x, G92, and the
+   rotation of G10 L2 R), so the Stock moves and turns with the work offset - unlike
+   KMotionCNC's Stock, which is fixed in machine coordinates. Each piece is laid where
+   LinuxCNC's outline of it is. One box square to the machine's axes is a block, made as before;
+   anything else takes the engine a moment longer to make. Without a comment the block is the
+   ini file's `STOCK_BOX` (machine coordinates), else a Stock file, else nothing is drawn and a
+   message says so once.
 
 ### Tool shapes
 
@@ -175,9 +238,24 @@ The tool of a move is the one the preview's tool changes give it (`program_tools
   Stock stays as the run left it until then).
 - After a `T0 M6`, none: nothing is cut.
 - The preview's interpreter records an M6. KMotionX's M6 remap (`ngc/kmotion_m6.ngc`) ends in the
-  built-in M6, so its changes are recorded. An M61 is recorded by LinuxCNC from 10 November 2026
-  on and with the patch `patches/gcodemodule-m61-tool-change.patch`; without either, the moves
-  after an M61 are cut with the tool of before.
+  built-in M6, so its changes are recorded. LinuxCNC master's preview records no M61. On every
+  machine an `M61` in the program's text whose change the record does not have counts from its
+  line to the next tool change, the text's or the record's (`text_tool_changes`, `text_counts`,
+  `TextTools.over`); where the record has the change, the record wins. Its Q is a plain number,
+  or a parameter the text set to a plain number above; a calculated Q is not known, and the tool
+  in the spindle is taken there (in the log, and in a message where no tool is there).
+  Whether a record has the text's M61 is told by its tool numbers: they are those of the text's
+  M6 alone, or of its M6 and M61 together - with LinuxCNC's own `T<spindle> M6` in front or
+  without, and first without the changes the record has at lines of the file's subroutines,
+  conditions and loops. The limits, each said once where an M61 is not followed for it:
+  - an M61 inside a subroutine of the file, behind an O-word's `if` or in a `while`, `do` or
+    `repeat`: the text does not tell whether, or how often, it is executed;
+  - an M61 in a program that calls subroutines of other files: their moves carry that file's line
+    numbers, and by its line number is how an M61 is laid on the record. The record is kept;
+  - a record whose tool changes are neither of the two (a change made inside a called file): it
+    cannot be told whether it has the M61, and the record is kept.
+
+  An M61 inside a called file is not read, and nothing is said of it.
 - A remap that does not tell the preview of the change - gmoccapy's `change_g43.ngc` returns at
   once in the preview, and its Python glue does not call `CHANGE_TOOL` - leaves the preview
   with no tool change at all. Where the ini file has `[RS274NGC] REMAP = M6 ...` or `M61 ...`
@@ -193,8 +271,12 @@ Through the GUI's own messages (AXIS's notifications, gmoccapy's message list; `
 set by `stock_rc.py`), each once: no Stock is drawn for a program (no `WORKPIECE` comment, no
 `STOCK_BOX`; nothing is said about AXIS's own splash program), moves cut nothing (no tool in the
 spindle, a tool with neither a diameter nor an image), tool changes in subroutines are not
-followed. Everything else, and every error, goes into `/tmp/kmotion-stock.log`
-(`KMOTION_STOCK_LOG` names another file).
+followed, an M61 of the program's text is not followed (above); on a machine with rotary axes
+how they are shown, an ini value that cannot be taken,
+a module's pins that cannot be read, a kinematics type the model does not know, the stretches of
+a program that are not cut and why, a change of type that a run found (the texts are constants
+at the top of `kmotion_stock.py`; the guide, "Rotary axes", lists them). Everything else, and
+every error, goes into `/tmp/kmotion-stock.log` (`KMOTION_STOCK_LOG` names another file).
 
 ### Units
 
@@ -208,12 +290,51 @@ one (from `[TRAJ] LINEAR_UNITS`, then the status).
 ### When the Stock is cut
 
 - A loaded program is cut at once, as a whole: the finished part.
+- The start of a program (every machine): a record in front of the program's first move where
+  the tool only stands - LinuxCNC master's init `T<tool> M6` at the preview's zero, the point the
+  machine stood at when the program was opened, the program's own tool change before its first
+  move - cuts nothing: those poses get `SIMPOSE_OFF`, nothing else of them changes (places,
+  numbers, tools). The pose the first move begins at keeps its flags when that move is cut (the
+  engine does not sweep a move whose pose in front is off). LinuxCNC's renderer (`first_move_`)
+  draws no traverse in front of the first feed or arc, so a record's first move is a feed, begun
+  at a jump record. The rule for a first move that is a traverse from a tip inside the block (not
+  cut, logged) is built and tested on records made by hand; no LinuxCNC of today gives one.
 - With `STOCK_FOLLOW = 1`, a run starts from the uncut block and the cut follows the tool: every
   vertex of the lines before the executing line, and on that line the piece the tool is on
   (within 0.01 inch). A long move is cut in pieces of `STOCK_PIECE` (0.05 inch) for that, as
   KMotionCNC plots long moves in pieces of 0.05 s. At the end of the run the whole program is
   cut. A run that is stopped leaves the cut, and the executed path, where the tool stopped; the
   next start begins from the uncut block again.
+- The status's line is not where the tool is. Behind KMotion's planner it trails the tool by
+  about a second. A plain LinuxCNC names the next line while the tool is still on the one before
+  (build 2's run of the boat on `xyzac-trt`: in 65 of 1370 statuses, by up to 0.053 inch), and
+  under `G64 P..` it sends a row of feeds in one straight line to the planner as one move with
+  the number of the row's last line (`emccanon.cc`, the "naive CAM detector"): the status names
+  that line from the row's start on. Release 0.1.2 takes the nearest piece of the status's line,
+  or else of the 600 poses after it, and so the cut jumped to a later pass that came within the
+  tolerance of the tool (the boat was cut up to a later contour).
+- On a machine with a rotary letter (the switch of the guard on line numbers, `StockPart._reach`)
+  the follower therefore keeps where the tool was last found in the run, and how far the machine
+  can have come since (`_travelled`: from one status to the next the faster of their two speeds
+  times the time, or the straight step between the two places where that is more; twice over,
+  and 0.02 inch besides). The tool is looked for within that reach first: on the status's line,
+  where the nearest piece counts as in 0.1.2 (a helix whose turns lie closer together than the
+  tolerance is one line), then on any piece from where the tool was found on, where of the
+  places within the tolerance the first along the path is taken. A tool found in front of the
+  status's line decides: the cut ends at the piece the tool is on. Only where the reach has no
+  place for the tool is the whole of the status's line looked at, as in 0.1.2. A tool that is
+  on no piece is followed by the line number as before, but not to a line that the machine
+  cannot have come to yet: there the cut waits. A machine that stands - the same place, and
+  the status shows no speed: a feed hold, a dwell, a tool change, a run held for a jog - counts
+  no way.
+  What this does not cover: a status that shows no speed while the machine moves (KMotion's
+  status counts its speed from X Y Z alone, so during a move of the rotary axes alone) leaves
+  the straight steps to count by, and the wait for a line out of reach is off until the tool is
+  found again; a tool off the path that is near a far piece of the status's own line, while the
+  reach has no place for it, is taken there as in 0.1.2; and behind a status that trails, the
+  cut can lag the tool by more than 0.1.2's where passes lie closer together than the tolerance
+  (behind the tool, not ahead of it). A machine without a rotary letter keeps 0.1.2's follower,
+  to the bit (`REACH_ON_EVERY_MACHINE`).
 - Jogging and MDI moves do not cut (as in KMotionCNC).
 
 ### The executed path
@@ -232,15 +353,99 @@ status over USB stalls for up to a second now and then) only pauses the frontier
 plot (the pencil toggle) is drawn from the samples, so a stall makes it jump in a straight line
 across the segments it missed; with the executed path on, the pencil toggle can be left off.
 
-### 4 and 5 axis
+### 4 to 6 axes
 
-The tool tip is where the preview draws the vertex (the tool length offset taken out), and the
-tool points as KMotionCNC's viewer turns it: (0, 0, 1) about X by A, then about Y by B, then
-about Z by C, from the A, B, C positions the renderer records at each vertex. The part is taken
-as fixed and the tool as pivoting about its tip (RTCP, `G43.4`), whatever the machine does to
-achieve it - which is right for KMotion's kinematics, where the planner turns the CAD path into
-actuator motion. `[DISPLAY] GEOMETRY` must be `XYZ` (the default): the Stock takes the preview's
-coordinates as machine coordinates.
+The user's side - which machines are shown as they move, the keys, every message - is in
+`packaging/README.md`, "Rotary axes". The design is `dist/5axis/design/design-model.md`
+(its section "Owner's decisions" is binding; stages in its section 9).
+
+**The model** (`kmotion_machine.py`). Two frames: the machine frame M, whose X Y Z are the
+slides as LinuxCNC counts them, and the work frame W, fixed to the work and equal to M while
+every rotary axis is at zero. The block is a box in W and the engine cuts in W. A machine is a
+chain of tables (the rotary axes that turn the work, from the bed to the work), a chain of heads
+(those that turn the spindle, from the ram to the spindle) and strokes (W of 5axiskins, U V W of
+maxkins: words that move the tool along itself without a motor; stage 5). Each rotary axis has a
+letter, a unit direction, a point of its line (a table's in M, a head's from the gauge point,
+both with every rotary at zero) and a sense: +1 is ISO 841's, for a growing angle the tool turns
+right-handed about the direction as seen from the work, so a table turns by minus the angle and a
+head by plus it; -1 the other way (LinuxCNC's trunnion modules with `conventional-directions` 0).
+`kmotioncnc()` is KMotionCNC's rule as a machine: heads C, B, A, all conventional, through the
+tip - the picture of release 0.1.2.
+
+**The two kinds of coordinates.** What the X Y Z of the preview and of the DRO are: `TIP` (the
+tool tip in W: TCP, KMotionCNC's rule) or `SLIDES` (the slides, P = slides less the tool offset;
+the tip is that point carried through the head chain, then into W through the tables). `UNKNOWN`
+is a kinematics type the model has no meaning for (a user's own, tool kinematics): nothing is cut
+under it. The record's X Y Z A B C (U V W) are cut into pieces by length (`STOCK_PIECE`) and by
+angle (`STOCK_ANGLE`) and mapped to the tip and the tool direction in W (`map_poses`); the
+status's X Y Z are kept beside them, pose for pose, for the follower and the executed path.
+
+**Which machine** (`MachineSource.choose()`, the one place it is decided): `described`
+(`ROTARY_TABLE` or `ROTARY_HEAD`; wins over a module's pins, logged); for a lathe or foam cutter
+or a machine with `[KMOTION] KINEMATICS`, nothing described, `KMotionCNC`; `module` (one of
+`PIN_MODULES`: xyzac-trt-kins, xyzbc-trt-kins, xyzab_tdr_kins, 5axiskins, maxkins, xyzacb_trsrn, xyzbca_trsrn, made by `km.from_module` from the
+pins `km.MODULE_PINS` names, read with `hal.get_value` - `hal` is imported at the first read,
+which needs no HAL component of the Stock's own - at every load and once a second; a changed
+model gives the program again once the pins stood for `STILL_READS` reads and no run is on);
+`one table` (exactly one rotary letter on trivkins and `ROTARY_XYZ` not `TIP`: what
+`ROTARY_TABLE = <letter>` would describe, through the work origin of the load); else
+`KMotionCNC`. A table axis without a point of its own goes through the work origin in force at
+the program's load (`work_origin`), never a later one.
+
+**Where the type comes from** (`MachineSource.live(stat)`): `stat.kins_type` where the status has
+it (LinuxCNC master); else the first true `kinstype.is-N` pin; else `motion.kins-type`; else 0.
+Its meaning: the module's table by name and `sparm` (`km.switch_types`; `sparm=identityfirst`
+puts the identity first); for a described machine on a module the model does not know by name,
+master's `stat.kins_type_flags`; `ROTARY_XYZ = TIP` or `SLIDES` over all. `switches()` says
+whether a program can change what X Y Z are. A frame takes one sample of the live pose
+(`LivePose`, with its type and mode), so a change of type while the machine stands shows at the
+next frame.
+
+**From the text to the poses**, on a machine that switches (`StockPart._typed_plan`):
+
+1. `kmotion_kinscan.scan()` walks the program's text from the live type, through the ini file's
+   `SUBROUTINE_PATH`, `PROGRAM_PREFIX` and `REMAP` bodies (`read_ini`; the ini file's path is
+   `INI_FILE_NAME`, which LinuxCNC's launcher sets), with the status's block delete. A program
+   of more than `SCAN_LINES` lines walked or `SCAN_VERTICES` record vertices is not walked:
+   `one_type()` makes one pass to see whether it can change the type at all, and the program is
+   mapped under the type in force (`TEXT_NOT_READ` if it may change it).
+2. `km.timeline(machine, scan, rec, lines, kinds)` lays the walk on the record (`ks.lay`: by
+   line number and the kind of each vertex) and gives every vertex its type. Across a change at
+   rotary angles that are not zero the preview goes on from the X Y Z of the old type; the
+   timeline carries the machine's delta per axis until a plain absolute move words that axis
+   again (`resynchronise`, design 4.4). What cannot be followed becomes a `Stretch` that is not
+   cut: message 3 (a type the model does not know), 4 (the text does not tell the type) or 5
+   (the stale numbers feed into an incremental move, a cycle, G10 L20 and the like), each with
+   its reason (`ks.WHY_*`, `km.WHY_*`).
+3. `km.Plan(machine, timeline=, start=(position, tool offset, mode at load), learned=)` and
+   `km.map_poses()` give the `Poses`. Where the DRO jumps there is one pose at which the tool
+   only stands (`Poses.switch`, flags 0): the follower goes through it, and the executed path
+   leaves out the segment that ends there.
+4. During a run, `StockPart._correct(stat)` (from `_follow`) holds the live type against the
+   plan at the moves around the status's line. Where they differ the type is laid on the
+   boundary between two moves (`learned`), `km.map_tail()` maps the poses from there again, and
+   the tail is exchanged in the engine (`set_pose_count`, `add_poses`) and in the follower's
+   arrays without cutting anything twice; message 6 once a program. What a run showed is kept in
+   memory per program and starting type for the session's next loads; a correction made before
+   anything of the run is cut (a run from a line) is that run's alone.
+
+A machine that does not switch gets `km.Plan(machine, modes=<the one kind>)`: no walk, the
+arithmetic of build 1. A machine without a rotary letter goes the released way and gets release
+0.1.2's poses and follower results to the bit (`check-follow` part 6).
+
+**Following a run.** On a machine with rotary axes the tool is looked for in X Y Z and the
+rotary positions together (`km.follow_space`, 0.005 inch a degree), so a move that only turns is
+followed. A line number the record has more than once (subroutine files, loops) is believed
+only when the tool stands on that line (`km.lines_go_back`): the status's line trails the tool.
+
+**Drawing.** Where the work turns on a table and X Y Z are the slides, `StockPart.stock_matrix()`
+draws the Stock turned as the tables stand now (`work_to_machine` at the live angles), and
+`TurnedPart` turns LinuxCNC's `WORKPIECE` outline with it. `ImageToolPart` leans the tool by the
+model's direction and, on a head in slide coordinates, draws its tip where the swing puts it
+(`tool_shift`). LinuxCNC's program lines, its live plot and the executed path stay in the
+DRO's frame, where they are the path of the slides. `[DISPLAY] GEOMETRY` is not read for X Y Z:
+rotary letters in it move nothing; a `!` or a minus before X, Y or Z is said (the Stock does not
+lie on LinuxCNC's lines then).
 
 ## How it hooks in
 
@@ -257,6 +462,16 @@ numbers, kinds, tools, axis positions), the stock from `ctx.canon.workpieces`, t
 `rs274.glcanon.GLCanon.configure_program_geometry` so that every parse records the axis
 positions (the renderer does that only when asked before the parse).
 
+On a machine with a rotary axis `install()` also puts `ImageToolPart` in the place of the
+scene's tool (with `STOCK_TOOL_SHAPE` on) and `TurnedPart` in the place of its `WORKPIECE`
+outline. `tick()`, from the redraw timer, gives the GUI the messages that waited, follows a run
+(`_follow`, with `_correct` for the kinematics type) and watches the machine
+(`_watch_machine`: the model once a second, a module's pins with it; the kinematics type every
+call; a program that waits for its first run given again when the machine changed). AXIS of a
+2.10 from before November 2026 opens its `OPEN_FILE` before the user command file runs, so that
+program has no axis positions: `stock_rc.py` has `axis_stock.first_program_again()` open it once
+more the way AXIS did. No HAL component is made; `hal.get_value` reads the pins.
+
 Drawing: each block the engine hands over (20 byte vertices - position, kind, direction;
 16 bit indices) goes into a VBO and EBO of its own, drawn with a shader that colours by kind
 and shades by the surface direction, as KMotionCNC's `Lib3D/Stock3d.cpp` does. The Stock is
@@ -272,8 +487,10 @@ uploads (each block's vertices, their extent and kinds) and the matrices of a fr
 `packaging/build-deb.sh` builds `dist/dynomotion-cut-simulator_<version>~deb<N>_<arch>.deb` for
 the system it is run on (needs `g++`, `make`, `python3-dev`, `python3-pybind11`, `python3-numpy`,
 `dpkg-dev`; `lintian` is run when it is there): the engine built for that release's Python, the
-Python files of this folder, `pictures/`, KMotionCNC's tool images, `stock-demo.ngc`, and
-`packaging/README.md` as the user's manual. Everything goes into
+Python files of this folder (with `kmotion_machine.py` and `kmotion_kinscan.py`), `pictures/`,
+KMotionCNC's tool images, `stock-demo.ngc`, `3D_Chips with stock.ngc` and `demos/*.ngc` as
+examples, and `packaging/README.md` as the user's manual; before it packs, it runs `check.py`
+and `check_machine.py` on the staged files. Everything goes into
 `/usr/lib/dynomotion-cut-simulator` and `/usr/share/doc/dynomotion-cut-simulator`; the user
 turns it on with `[DISPLAY] USER_COMMAND_FILE = /usr/lib/dynomotion-cut-simulator/stock_rc.py`
 and sets it up in `[CUT_SIMULATOR]`.
@@ -300,10 +517,18 @@ AXIS and gmoccapy.
   has none). gmoccapy's buttons edit its tool table page; AXIS's menu asks for the tool's number
   (its tool table is the separate tooledit program) and edits the table file, then has LinuxCNC
   read it again; another GUI edits the comment or `TOOL_IMAGES`.
-- Several `(WORKPIECE,...)` pieces, cylinders and tubes as such (one box for now).
 - Jogging and MDI moves do not cut.
 - Lathes. The QtVCP GUIs: they draw through the same renderer and run a user command file
   too, but `stock_rc.py` knows only gmoccapy's and AXIS's widgets, and nothing was tried there.
+- Rotary axes, still to come: a trigger on a change of the tool offset while a
+  program waits (it matters on a head in slide coordinates for a program that sets no offset of
+  its own: such a program is mapped with tool length zero), joint moves under tip coordinates
+  mapped through the slides. (Build 3 took in the heads of `5axiskins` and `maxkins` and the
+  strokes W (U, V) along the tool, in the poses and in the follow space; build 4 the nutating
+  heads `xyzacb_trsrn` and `xyzbca_trsrn`, their tables and heads from the pins.) Kinematics types that are neither the
+  identity nor TCP are not cut. The walk of the text does not follow Python remap bodies or
+  M98/M99; a run corrects what it misses. A run's correction maps the whole tail again in the
+  GUI's thread, in one call (measured: 0.16 s at 200000 vertices, 2.2 s at two million).
 - Tool changes inside subroutines and calculated tool numbers where the changes are read from
   the program's text (a remapped M6 that does not tell the preview).
 - One draw call per block from Python; a very fine Stock (millions of triangles) may want the

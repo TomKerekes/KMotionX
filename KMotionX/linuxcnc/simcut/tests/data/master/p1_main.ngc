@@ -1,0 +1,19 @@
+; p1: M61 in the main program at line 12, the moves in a subroutine file whose line numbers are below 12
+g21 g90 g54
+(WORKPIECE,BOX,XMIN=0,YMIN=0,ZMIN=-10,XMAX=60,YMAX=40,ZMAX=0)
+; a comment
+; a comment
+; a comment
+; a comment
+; a comment
+; a comment
+; a comment
+; load a tool
+M61 Q4
+o<p1_sub> call
+g0 z20
+g0 x50 y30
+g1 z-2 f300
+g1 x55
+g0 z20
+m2

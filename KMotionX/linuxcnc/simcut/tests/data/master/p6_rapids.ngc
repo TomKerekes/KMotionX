@@ -1,0 +1,9 @@
+; p6: a program of rapids only
+g21 g90 g54
+(WORKPIECE,BOX,XMIN=-20,YMIN=-20,ZMIN=-10,XMAX=60,YMAX=40,ZMAX=120)
+T1 M6
+g0 x10 y10 z5
+g0 z-3
+g0 x40
+g0 z20
+m2

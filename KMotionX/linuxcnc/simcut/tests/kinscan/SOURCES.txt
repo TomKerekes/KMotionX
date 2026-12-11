@@ -1,0 +1,47 @@
+Where the files check_kinscan.py reads come from (copied 2026-12-08; the .ngc files are byte copies, so their line
+numbers are LinuxCNC's).
+
+trt/demos/xyzac_switchkins.ngc, xyzac_switchkins_test_1.ngc .. _3.ngc
+                      /home/tk/linuxcnc/configs/sim.xyzac-trt/demos/ (LinuxCNC 2.10 dev tree; the same bytes as
+                      dist/5axis/harness/live/sim.xyzac-trt/demos, the configuration the live probe ran)
+trt/demos/boat-xyzac.ngc.xz   the same folder's boat-xyzac.ngc, xz compressed
+trt/remap_subs/428remap.ngc 429remap.ngc 430remap.ngc helix_ac.ngc xyzac_switchkins_sub.ngc
+                      /home/tk/linuxcnc/configs/sim.xyzac-trt/remap_subs/ (428remap.ngc equals master's
+                      configs/sim/axis/vismach/5axis/table-rotary-tilting/remap_subs/428remap.ngc)
+trt/xyzac-trt.ini     the [DISPLAY] PROGRAM_PREFIX, [RS274NGC] and [KINS] KINEMATICS lines of
+                      /home/tk/linuxcnc/configs/sim.xyzac-trt/xyzac-trt.ini (the file says which lines)
+tdr/demos/xyzab-tdr-demo.ngc, tdr/remap_subs/428remap.ngc 429remap.ngc
+                      /home/tk/linuxcnc/configs/sim.xyzab-tdr/
+tdr/xyzab-tdr.ini     the same lines of /home/tk/linuxcnc/configs/sim.xyzab-tdr/xyzab-tdr.ini
+probe/item6_test.ngc, item6c_test.ngc
+                      dist/5axis/harness/live/ (the live probe's test programs, 2026-12-07)
+switchkins-record.txt the record AXIS had of xyzac_switchkins.ngc on master, dist/5axis/harness/live/item5-axis-own-record.npz,
+                      cut to runs of (line, kind) with the rotary values at each run's last vertex
+item6-master-record.txt, item6-dev-record.txt
+                      the records master's and the dev tree's preview made of item6_test.ngc
+                      (dist/5axis/harness/live/item6-master.npz, item6-dev.npz), cut the same way
+switchkins-run.txt    the running machine on xyzac_switchkins.ngc: dist/5axis/harness/live/item4-table.tsv
+                      (stat.kins_type and stat.motion_line, 20 samples a second), cut to the stretches of one
+                      motion_line while the joints move, with the samples of each type
+made/*.ngc            made up for check_kinscan.py; their expected records and types are worked by hand in it
+The numbers the interpreters printed at the debug lines of item6_test.ngc are written into check_kinscan.py
+(probe()), from dist/5axis/harness/live/item6-master.callbacks.txt and item6-dev.callbacks.txt.
+
+check_poses.py part 4 reads trt/demos/xyzac_switchkins_test_1.ngc and _3.ngc (the X Y Z their debug lines state),
+trt/demos/xyzac_switchkins.ngc with trt/remap_subs (part 5) and made/incremental.ngc.
+tests/data/switch-oracle.npz: what LinuxCNC's compiled kinematics modules (tests/kins/build, built from
+~/linuxcnc-master/src, 8dd7b3bffd) gave for check_poses.py's 75 random programs on 2026-12-08: per vertex the
+nine values the machine shows, the tool tip on the work, the nine values at the start of the move; per program
+where the machine stands at load.  `python3 check_poses.py freeze` writes it again; with the modules built,
+check_poses.py compares it with what they give today.
+bm/remap_subs/428remap.ngc 429remap.ngc 430remap.ngc
+                      /home/tk/linuxcnc/configs/sim.bridgemill/remap_subs/ (a copy of master's
+                      configs/sim/axis/vismach/5axis/bridgemill, 2026-12-08): G12.1 P0, P1, P2
+bm/5axis.ini          the same lines of /home/tk/linuxcnc/configs/sim.bridgemill/5axis.ini (build 3, 2026-12-09)
+trsrn/remap_subs/428remap.ngc 429remap.ngc 430remap.ngc
+                      /home/tk/linuxcnc/configs/sim.xyzacb-trsrn/remap_subs/ (a copy of master's
+                      configs/sim/axis/vismach/5axis/table-rotary_spindle-rotary-nutating/remap_subs, 2026-12-09;
+                      sim.xyzbca-trsrn's are the same): M428 G13.1, M429 G12.1 P1, M430 G12.1 P2
+trsrn/xyzacb-trsrn.ini xyzbca-trsrn.ini
+                      the lines the scan reads of /home/tk/linuxcnc/configs/sim.xyzacb-trsrn/xyzacb-trsrn.ini and
+                      sim.xyzbca-trsrn/xyzbca-trsrn.ini (build 4, 2026-12-09)

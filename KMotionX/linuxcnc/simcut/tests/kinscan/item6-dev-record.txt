@@ -1,0 +1,21 @@
+# the record the dev tree's preview made of item6_test.ngc: dist/5axis/harness/live/item6-dev.npz
+# runs of the record: line, kind (0 traverse 1 feed 2 arc 3 jump 4 dwell 5 tool change), vertices, and the
+# rotary axes AC at the run's last vertex (degrees); 27 vertices
+4 3 1 0 0
+4 1 1 0 0
+11 1 1 0 0
+15 1 1 0 0
+19 1 10 10 20
+23 1 1 10 20
+27 3 1 10 20
+27 1 1 10 20
+30 1 1 10 20
+34 3 1 10 20
+34 1 1 10 20
+38 1 1 10 20
+39 1 1 10 20
+38 1 1 10 20
+39 1 1 10 20
+41 4 1 10 20
+43 1 1 10 20
+46 1 1 10 20

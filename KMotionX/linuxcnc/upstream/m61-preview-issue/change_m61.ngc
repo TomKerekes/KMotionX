@@ -1,0 +1,5 @@
+o<change_m61> sub
+(the machine's own tool change sequence goes here)
+M61 Q#<_selected_tool>
+o<change_m61> endsub
+M2

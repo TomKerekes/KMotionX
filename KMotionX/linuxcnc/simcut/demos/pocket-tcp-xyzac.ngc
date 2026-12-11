@@ -1,0 +1,65 @@
+; pocket-tcp-xyzac.ngc - the pocket of pocket-a90-xyzac.ngc, tip coordinates and a change in the middle
+; A demo of the Dynomotion Cut Simulator. Written by make_demos.py: change that, not this file.
+;
+; The part: a cube of 30 mm standing on the table, the work origin in the middle of its
+;   bottom. The table tilts it by A-90, so that its side at -Y looks up, and an 8 mm
+;   end mill cuts a pocket of 10 x 10 mm, 4 deep, into the middle of that side: two
+;   levels of 2 mm and a last pass round the bottom. The pocket's corners come out
+;   round, as the tool is.
+;   The Stock cuts nothing where the tool stands before the program's first move: not
+;   where the machine stood when the program was opened (this sim homes the tip to the
+;   block's bottom, X0 Y0 Z0), nor at the tool changes in front of that move.
+;
+;   The same part as pocket-a90-xyzac.ngc, programmed in tip coordinates (M428):
+;   X Y Z are the tool tip on the work. The second level is programmed in slide
+;   coordinates: M429 in front of it and M428 behind it, each while the tool stands
+;   in the pocket, the DRO jumps there. The pocket comes out the same.
+;
+; The machine: xyzac-trt-kins: table A along X carries table C (sim.xyzac-trt, y-offset 20, z-offset 10).
+; The Stock knows this machine from its kinematics module's pins: nothing to add to the
+; ini file. Made for LinuxCNC's sim.xyzac-trt (xyzac-trt.ini): tool 2 is 8 mm across and
+; 15 long, G54 is at X0 Y0 Z0. M428 and M429 are its remaps: M428 the tip coordinates,
+; M429 the identity type (slide coordinates). A is limited to -100..50, so A-90.
+; The program moves between X-1 and 1, Y-55 and 26, Z14 and 60.
+G21 G90 G94 G17 G40 G49 G54 G64 P0.01
+(WORKPIECE,BOX,UNITS=MM,XMIN=-15,YMIN=-15,ZMIN=0,XMAX=15,YMAX=15,ZMAX=30)
+T2 M6
+G43 H2
+S3000 M3
+M428
+G0 Z60
+G0 X0 Y0 A0 C0
+; A-90: the side at -Y looks up
+G0 Y-55 Z15 A-90
+; the first level, 2 deep
+G0 Y-18
+G1 Y-13 F150
+G1 X1 Z14 F300
+G1 Z16
+G1 X-1
+G1 Z14
+G1 X1
+G1 X0 Z15
+M429 ; the tool stands in the pocket
+; the second level, 4 deep
+G1 X0 Y25 Z41 A-90 C0 F150
+G1 X1 Y24 F300
+G1 Y26
+G1 X-1
+G1 Y24
+G1 X1
+G1 X0 Y25
+M428 ; the tool stands in the pocket
+; a last pass round the bottom
+G1 X1 Y-11 Z14 A-90 C0
+G1 Z16
+G1 X-1
+G1 Z14
+G1 X1
+G1 X0 Z15
+G0 Y-55
+; every axis back to zero
+G0 Y0 Z60 A0
+M429
+M5
+M2

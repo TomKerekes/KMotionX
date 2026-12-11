@@ -1,0 +1,7 @@
+(made up for check_kinscan.py: a subroutine file that is not there)
+G21 G90 G1 F100 X0 Y0 Z0
+o<not_here> call
+G1 X1
+M428
+G1 X2
+M2

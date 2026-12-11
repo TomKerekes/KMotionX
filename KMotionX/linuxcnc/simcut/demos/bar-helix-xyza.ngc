@@ -1,0 +1,37 @@
+; bar-helix-xyza.ngc - a square bar turned round, then a groove wound round it
+; A demo of the Dynomotion Cut Simulator. Written by make_demos.py: change that, not this file.
+;
+; The part: a bar 40 x 40 mm, 40 mm long, its middle on the axis the work turns about.
+;   An 8 mm end mill held 18 mm from that axis goes along the bar while the bar
+;   turns 13 times, 4 mm along for a turn: the bar comes out round, 36 mm across.
+;   Then 3 more turns at 15 mm, 10 mm along for a turn: a groove 8 wide and 3 deep
+;   winds round the bar as a right-handed thread does.
+;
+; The machine: X Y Z are the slides (trivkins); the table's axis A lies along X through the work origin.
+; Its ini file needs:   [CUT_SIMULATOR]
+;                       ROTARY_TABLE = A
+; Made for the configuration sim.xyza-wrapped, a copy of LinuxCNC's sim/axis/wrapped_rotary
+; with these lines: tool 1 is 8 mm across, G54 is at X100 Y50 Z30.
+; A has WRAPPED_ROTARY = 1 there: an absolute A word must be less than a turn. So the
+; turns are written as distances (G91), which any other A axis takes as well.
+; The program moves between X-6 and 46, Y0, Z15 and 40.
+G21 G90 G94 G17 G40 G49 G54 G64 P0.01
+(WORKPIECE,BOX,UNITS=MM,XMIN=0,YMIN=-20,ZMIN=-20,XMAX=40,YMAX=20,ZMAX=20)
+T1 M6
+G43 H1
+S3000 M3
+G0 Z40
+G0 X-6 Y0 A0
+; round: 13 turns from X-6 to X46, the tool 18 from the axis
+G0 Z18
+G91 G1 X52 A4680 F80
+G90
+G0 Z40
+; the groove: 3 turns from X5 to X35, 3 deep
+G0 X5
+G1 Z15 F100
+G91 G1 X30 A1080 F150
+G90
+G0 Z40
+M5
+M2

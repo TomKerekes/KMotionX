@@ -1,0 +1,11 @@
+(made up for check_kinscan.py: master s G43.4 switches to the tip type, G49 back; G43.1 in between does not)
+G21 G90 G1 F100 X0 Y0 Z0
+G43.4 H1
+G1 X1
+G43.1 Z1
+G1 X2
+G43.4 H1
+G1 X3
+G49
+G1 X4
+M2

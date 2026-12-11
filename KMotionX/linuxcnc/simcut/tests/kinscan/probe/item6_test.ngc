@@ -1,0 +1,48 @@
+(item 6 test program of the live probe, 2026-12-07: comments and messages between kinematics switches)
+G21 G90 G54 G49
+G0 X1 Y1 Z1
+G1 X2 F600
+(plain comment A, after the feed to X2)
+(debug, kins A #<_kins_type> task #<_task>)
+(msg, message A)
+G12.1 P1
+(plain comment B, after G12.1 P1)
+(debug, kins B #<_kins_type>)
+G1 X3
+(debug, kins C #<_kins_type> at x #<_x>)
+G13.1
+(debug, kins D #<_kins_type>)
+G1 X4
+M428
+(debug, kins E after M428 #<_kins_type>)
+(plain comment E, after M428)
+G1 X5 A10 C20
+(msg, message F after the move to X5 A10 C20)
+M429
+(debug, kins F after M429 #<_kins_type> at x #<_x> y #<_y> z #<_z>)
+G1 X6
+; a semicolon comment on a line of its own
+G43.1 Z10
+(debug, kins G after G43.1 #<_kins_type>)
+G1 X7
+M428
+(debug, kins H after G43.1 and M428 #<_kins_type>)
+G1 X8
+M429
+(debug, kins I after M429 with G43.1 still on #<_kins_type>)
+G49
+G1 X9
+o100 repeat [2]
+  (comment in a loop)
+  (debug, kins in the loop #<_kins_type>)
+  G1 X10
+  G1 X11
+o100 endrepeat
+G4 P0.1
+(comment after a dwell)
+G1 X12 (comment on a move line)
+G12.1 P2
+(debug, kins J after G12.1 P2 #<_kins_type>)
+G1 X13
+G13.1
+M2

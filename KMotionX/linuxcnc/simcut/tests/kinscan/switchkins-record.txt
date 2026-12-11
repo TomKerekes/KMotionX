@@ -1,0 +1,30 @@
+# the record AXIS had of xyzac_switchkins.ngc on master (sim.xyzac-trt): dist/5axis/harness/live/item5-axis-own-record.npz
+# runs of the record: line, kind (0 traverse 1 feed 2 arc 3 jump 4 dwell 5 tool change), vertices, and the
+# rotary axes AC at the run's last vertex (degrees); 1622 vertices
+0 5 1 0 0
+17 3 1 20 45
+17 2 384 20 45
+19 0 10 0 0
+20 0 1 0 0
+23 0 1 0 0
+25 0 1 0 0
+13 0 1 0 0
+16 0 10 20 45
+17 2 384 20 45
+19 0 10 0 0
+20 0 1 0 0
+30 0 1 0 0
+32 0 1 0 0
+13 0 1 0 0
+16 0 10 20 45
+17 2 384 20 45
+19 0 10 0 0
+20 0 1 0 0
+37 0 1 0 0
+39 0 1 0 0
+13 0 1 0 0
+16 0 10 20 45
+17 2 384 20 45
+19 0 10 0 0
+20 0 1 0 0
+44 0 1 0 0

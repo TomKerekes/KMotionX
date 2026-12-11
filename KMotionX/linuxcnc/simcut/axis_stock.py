@@ -21,6 +21,38 @@ MENU = ".menu.stock"
 SHOW_VAR = "kmotion_stock_show"
 
 
+def first_program_again(o, stat, part, open_file, file):
+    """The program AXIS opened by itself, opened once more: True when that was done.
+
+    AXIS of LinuxCNC 2.10 before November 2026 opens the program of [DISPLAY] OPEN_FILE before it
+    runs the user command file.  That program was then read before the Cut Simulator asked for
+    the rotary positions of every vertex, and is cut with the tool upright and the Stock standing
+    still (kmotion_stock.NO_AXES) until the user loads it again.  On a machine with a rotary
+    letter this does that for him, the way AXIS opened the program a moment before: open_file is
+    AXIS's own open_file_guts, file its initialfile (stock_rc.py hands them over where AXIS has
+    them; gmoccapy has neither).
+    Once, and only in that situation.  Nothing is done where the preview has no program yet (a
+    later AXIS opens it after the user command file), where its record has the rotary positions,
+    where AXIS's load stopped at an error (it has said so, and would say it again), where the
+    status has another file than AXIS's first (a filter made it: the notice stays), and where the
+    interpreter is not idle."""
+    if getattr(part, "first_program_asked", False) or not part.settings.rotary:
+        return False
+    part.first_program_asked = True
+    canon = getattr(o, "canon", None)
+    geom = getattr(canon, "program_geometry", None)
+    if geom is None or getattr(geom, "is_empty", True) or kmotion_stock.record_axes(geom) is not None:
+        return False
+    if not canon.min_extents[0] <= canon.max_extents[0]:       # no extents: the parse did not come to its end
+        return False
+    stat.poll()
+    if not part.stands(stat) or os.path.abspath(getattr(stat, "file", None) or "") != os.path.abspath(file):
+        return False
+    log.info("AXIS opened %s before the Cut Simulator was started, without its rotary positions: opened again", file)
+    open_file(file, False, False)                              # not filtered, not added to the recent files again
+    return True
+
+
 def install(root, o, stat, command, part):
     """The menu into AXIS's menu bar (root: AXIS's Tk root, o: its preview, stat/command: its
     linuxcnc.stat() and linuxcnc.command(), part: the StockPart).  Returns the menu's path."""

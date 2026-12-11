@@ -1,0 +1,15 @@
+LinuxCNC master's own preview records of small programs (check_follow.py, parts 10 and 11).
+
+Each <name>.json is what LinuxCNC master's gcode module made of <name>.ngc (p1_main.ngc calls
+p1_sub.ngc), written by demos/record_demos.py --one with master's rip-environment in a scratch
+copy of a metric three-axis configuration (tool table: T1 3 mm, T2 1.5 mm, T3 5 mm, T4 16 mm,
+T5 25 mm), no tool in the spindle, while no LinuxCNC ran (build 2b's review of the code,
+2026-12-08; "tree" in each file names the module).  A preview begins with the GUI's own
+"T<the tool in the spindle> M6": the record's first tool change.
+
+  p1_main        an M61 in front of a call of a subroutine file
+  p2_cond        an M61 behind a condition that is false, and one behind a condition that is true
+  p3_param       M61 with a parameter and with a computed Q; T and M6 on separate lines
+  p5_only_tc     a program that is only a tool change
+  p6_rapids      a program of rapids only
+  p11_tc_in_sub  an M61 in the main text, and an M6 inside a subroutine of the file

@@ -1,0 +1,13 @@
+;                            zmax zmin r   frate n  a   b  c   dist
+; xyzac_switchkins_cut.ngc - four ring grooves, each cut by a leaning tool in tip coordinates
+; A demo of the Dynomotion Cut Simulator for sim.xyzac-trt (xyzac-trt.ini): LinuxCNC's xyzac_switchkins.ngc with
+; this comment and the three lines below (tool 4, 10 mm across and of length 0: the sample's tool 0 cuts nothing).
+; Written by make_demos.py: change that, not this file.
+; The Stock cuts nothing where the tool stands before the program's first move: not where
+; the machine stood when the program was opened (this sim homes the tip to X0 Y0 Z0, inside
+; the block), nor at the tool changes in front of that move.
+G10 L2 P0 X0 Y0 Z0 A0 C0 ; G54 at the machine's zero, where the subroutine puts it: the block below stands in it
+T4 M6
+(WORKPIECE,BOX,XMIN=-40,YMIN=-40,ZMIN=0,XMAX=40,YMAX=40,ZMAX=10)
+o<xyzac_switchkins_sub> call [10] [5]  [10][1000][3][20][0][45][20]
+m2

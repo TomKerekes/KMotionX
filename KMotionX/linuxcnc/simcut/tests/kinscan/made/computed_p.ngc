@@ -1,0 +1,8 @@
+(made up for check_kinscan.py: a G12.1 with a computed P)
+G21 G90 G1 F100 X0 Y0 Z0
+G12.1 P#5399
+G1 X10
+G1 Y10
+M429
+G1 X0
+M2

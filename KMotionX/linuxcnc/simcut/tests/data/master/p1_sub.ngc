@@ -1,0 +1,7 @@
+o<p1_sub> sub
+g0 x10 y10 z5
+g1 z-3 f300
+g1 x40
+g1 y25
+g0 z20
+o<p1_sub> endsub

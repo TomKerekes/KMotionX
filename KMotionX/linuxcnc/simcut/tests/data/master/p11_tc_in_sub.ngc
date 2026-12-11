@@ -1,0 +1,17 @@
+; p11: M61 Q4 in the main text, a tool change T1 M6 inside a subroutine of the file that is called later
+o<tc> sub
+T1 M6
+o<tc> endsub
+g21 g90 g54
+(WORKPIECE,BOX,XMIN=0,YMIN=0,ZMIN=-10,XMAX=60,YMAX=40,ZMAX=0)
+M61 Q4
+g0 x10 y10 z5
+g1 z-3 f300
+g1 x40
+g0 z20
+o<tc> call
+g0 x10 y30
+g1 z-3
+g1 x40
+g0 z20
+m2

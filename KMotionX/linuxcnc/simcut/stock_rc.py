@@ -57,6 +57,15 @@ if _stock_message is None:
                 axis_stock.install(root_window, o, s, c, _part)                                   # noqa: F821
             except Exception:
                 kmotion_stock.log.exception("AXIS's Stock menu")
+        if "o" in dir() and "live_plotter" in dir():                                             # AXIS: its broom (clear live plot)
+            if not kmotion_stock.clear_executed_with(live_plotter, "clear", _part, o):          # noqa: F821 - clears the executed path too
+                kmotion_stock.log.info("AXIS's clear-plot button is not hooked: it leaves the executed path")
+        if "o" in dir() and "open_file_guts" in dir() and "initialfile" in dir():                # AXIS, with its first program
+            try:                                             # ... opened before this file ran: once more, for its rotary positions
+                import axis_stock
+                axis_stock.first_program_again(o, s, _part, open_file_guts, initialfile)          # noqa: F821
+            except Exception:
+                kmotion_stock.log.exception("AXIS's first program (it is not opened again)")
         if "self" in dir() and hasattr(self, "widgets") and hasattr(self.widgets, "tooledit1"):      # noqa: F821 - gmoccapy
             import gmoccapy_stock
             gmoccapy_stock.install(self, _part)                                                       # noqa: F821

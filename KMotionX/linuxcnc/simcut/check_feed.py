@@ -11,6 +11,9 @@ import sys
 import tempfile
 from collections import namedtuple
 
+# the Stock's own log: a file of this test, begun anew at each run (/tmp/kmotion-stock.log is a running LinuxCNC's)
+os.environ["KMOTION_STOCK_LOG"] = os.path.join(tempfile.gettempdir(), "kmotion-stock-check-feed.log")
+open(os.environ["KMOTION_STOCK_LOG"], "w").close()
 HERE = os.path.dirname(os.path.abspath(__file__))
 LINUXCNC_DIR = os.environ.get("LINUXCNC_DIR", os.path.expanduser("~/linuxcnc-dev"))
 sys.path.insert(0, os.path.join(LINUXCNC_DIR, "lib", "python"))
@@ -55,6 +58,100 @@ class Canon(rs274.glcanon.GLCanon):
     def get_external_length_units(self): return 1.0
     def get_axis_mask(self): return 7
     def get_block_delete(self): return False
+
+
+def check_workpieces(check, td):
+    """The Stock from every (WORKPIECE,...) comment, each exactly its shape: four pieces (both
+    spellings of the diameters: OD/ID of LinuxCNC master, DIAMETER/INNER_DIAMETER of its first
+    form - the other one is ignored with a warning), a box turned by G10 L2 R30, one box square to
+    the axes (a plain block, as release 0.1.2 made it), an outline that is no turn and shift of
+    its numbers (the box around it), a metric tube on an inch machine (scaled, then fitted), and
+    the engine's union of the pieces."""
+    import math
+    import types
+    print("WORKPIECE comments")
+
+    def parse(text):
+        canon = Canon()
+        canon.parameter_file = os.path.join(td, "wp.var")
+        with open(os.path.join(HERE, "..", "configs", "kmotion-sim", "sim.var")) as src, open(canon.parameter_file, "w") as dst:
+            for line in src:
+                words = line.split()
+                dst.write("%s\t0.000000\n" % words[0] if words[:1] in (["5221"], ["5222"], ["5223"]) else line)
+        canon.configure_program_geometry("XYZ", glcanon_bake.RotationOffsets(), False, want_axis_positions=False)
+        path = os.path.join(td, "wp.ngc")
+        with open(path, "w") as f:
+            f.write(text)
+        result, seq = gcode.parse(path, canon, "G20", "G53 G0 X0 Y0 Z0 G17 G90 G94 G54 G49 G40")
+        check(result <= gcode.MIN_ERROR, "parsed (result %d, line %d)" % (result, seq))
+        return canon, path
+    none = type("S", (), {"box": None})()
+    inside = kmotion_stock.tip_in_block
+
+    canon, _ = parse("G20\n"
+                     "(WORKPIECE,BOX,XMIN=0,YMIN=0,ZMIN=-1,XMAX=2,YMAX=1,ZMAX=0)\n"
+                     "(WORKPIECE,BOX,XMIN=3,YMIN=0,ZMIN=-1,XMAX=5,YMAX=1,ZMAX=0)\n"
+                     "(WORKPIECE,CYLINDER,AXIS=Z,X=7,Y=0.5,ZMIN=-1,ZMAX=0,OD=1.5,DIAMETER=1.5)\n"
+                     "(WORKPIECE,TUBE,AXIS=X,Y=3,Z=-0.5,XMIN=0,XMAX=4,OD=1,DIAMETER=1,ID=0.5,INNER_DIAMETER=0.5)\n"
+                     "G0 X0 Y0 Z1\nG1 X1 F10\nM2\n")
+    box = kmotion_stock.stock_box(canon, none)
+    solids = getattr(box, "solids", None) or ()
+    check(len(solids) == 4, "four comments, four solids: %s" % getattr(box, "about", box))
+    check(np.allclose(box[0], (0, -0.25, -1)) and np.allclose(box[1], (7.75, 3.5, 0)), "the box around them: %s" % (box,))
+    if len(solids) == 4:
+        cyl, tube = solids[2], solids[3]
+        check(cyl[0] == sim.SIMSOLID_CYLINDER and np.allclose(cyl[1], (7, 0.5, 0)) and np.allclose(cyl[2][2], (0, 0, 1))
+              and np.isclose(cyl[5], 0.75) and cyl[6] == 0 and np.allclose((cyl[3][2], cyl[4][2]), (-1, 0)), "the cylinder about Z, at X 7 Y 0.5")
+        check(tube[0] == sim.SIMSOLID_CYLINDER and np.allclose(tube[1], (0, 3, -0.5)) and np.allclose(tube[2][2], (1, 0, 0))
+              and np.allclose((tube[5], tube[6]), (0.5, 0.25)) and np.allclose((tube[3][2], tube[4][2]), (0, 4)), "the tube along X, its bore")
+    check(inside((1, 0.5, -0.5), box) and not inside((2.5, 0.5, -0.5), box) and not inside((2, 3, -0.5), box)
+          and inside((2, 3.4, -0.5), box) and inside((7.7, 0.5, -0.5), box) and not inside((7.7, 1.2, -0.5), box),
+          "a tip in a piece is in the Stock; between the boxes, in the tube's bore, beside the cylinder it is not")
+    stock = sim.Stock()
+    me = types.SimpleNamespace(_loaded=False, _box=None, stock=stock, settings=types.SimpleNamespace(resolution=0.01))
+    kmotion_stock.StockPart._define(me, box)
+    stock.cut_all()
+    stock.wait_idle(120000)
+    st = stock.stats()
+    exact = 2 + 2 + math.pi * 0.75 ** 2 + math.pi * (0.5 ** 2 - 0.25 ** 2) * 4
+    vol = sum(st["volume"]) / 3
+    # (faces on the lattice's nodes count half a cell more: +0.4 % at this step)
+    check(abs(vol - exact) < 0.01 * exact, "the engine's union: volume %.4f, the pieces' %.4f (%+.2f %%)" % (vol, exact, 100 * (vol / exact - 1)))
+    made = me._box
+    kmotion_stock.StockPart._define(me, kmotion_stock.stock_box(canon, none))
+    check(me._box is made, "the same comments again: the Stock is not made again")
+
+    canon, _ = parse("G20\nG10 L2 P1 X1 Y2 Z0 R30\nG54\n(WORKPIECE,BOX,XMIN=0,YMIN=0,ZMIN=-1,XMAX=2,YMAX=1,ZMAX=0)\nG0 X0 Y0 Z1\nM2\n")
+    box = kmotion_stock.stock_box(canon, none)
+    c, s = math.cos(math.radians(30)), math.sin(math.radians(30))
+    one = (getattr(box, "solids", None) or (None,))[0]
+    check(one is not None and np.allclose(one[1], (1, 2, 0)) and np.allclose(one[2][0], (c, s, 0)) and np.allclose(one[2][1], (-s, c, 0))
+          and np.allclose(box[0], (1 - s, 2, -1)) and np.allclose(box[1], (1 + 2 * c, 2 + 2 * s + c, 0)),
+          "a box under G10 L2 R30: at the work offset, turned 30 degrees (%s)" % (box,))
+    if one is not None:
+        stock.define_solids([one], 0.01)
+        stock.cut_all()
+        stock.wait_idle(120000)
+        vol = sum(stock.stats()["volume"]) / 3
+        check(abs(vol - 2) < 0.01, "... cut as it stands: volume %.4f (2)" % vol)
+
+    canon, _ = parse("G20\nG10 L2 P1 X1 Y2 Z0 R90\nG54\n(WORKPIECE,BOX,XMIN=0,YMIN=0,ZMIN=-1,XMAX=2,YMAX=1,ZMAX=0)\nG0 X0 Y0 Z1\nM2\n")
+    box = kmotion_stock.stock_box(canon, none)
+    check(getattr(box, "solids", 1) is None and np.allclose(box[0], (0, 2, -1)) and np.allclose(box[1], (1, 4, 0))
+          and box == (tuple(box[0]), tuple(box[1])), "one box square to the axes (turned 90 degrees): a plain block %s" % (box,))
+    wp = canon.workpieces[0]
+    wp.machine_points = np.asarray(wp.machine_points) * np.array((1.5, 1.0, 1.0))
+    box = kmotion_stock.stock_box(canon, none)
+    check(getattr(box, "solids", 1) is None and np.allclose(box[0], (0, 2, -1)) and np.allclose(box[1], (1.5, 4, 0)),
+          "an outline that is no turn and shift of its numbers: the box around it %s" % (box,))
+
+    canon, path = parse("(WORKPIECE,TUBE,AXIS=Z,X=10,Y=0,ZMIN=-20,ZMAX=0,OD=50,DIAMETER=50,ID=20,INNER_DIAMETER=20)\n"
+                        "G21\nG0 X0 Y0 Z10\nG1 X5 F100\nM2\n")
+    stat = types.SimpleNamespace(file=path, linear_units=1 / 25.4, g5x_offset=(0.0,) * 9, g92_offset=(0.0,) * 9, rotation_xy=0.0)
+    n = kmotion_stock.workpiece_units(canon, stat, canon.program_geometry)
+    one = (getattr(kmotion_stock.stock_box(canon, none), "solids", None) or (None,))[0]
+    check(n == 1 and one is not None and np.allclose((one[5], one[6], one[3][2]), (25 / 25.4, 10 / 25.4, -20 / 25.4))
+          and np.allclose(one[1], (10 / 25.4, 0, 0)), "a metric tube on an inch machine: scaled, then laid on its outline")
 
 
 def main():
@@ -311,8 +408,10 @@ def main():
     part2 = kmotion_stock.StockPart(kmotion_stock.Settings(Ini(), td))
     part2.load_program(canon2, stat2)
     box = kmotion_stock.stock_box(canon2, part2.settings)
-    check(np.allclose(box[0], (-50 / 25.4, -50 / 25.4, -40 / 25.4)) and np.allclose(box[1], (50 / 25.4, 50 / 25.4, 0.0)),
-          "the Stock takes the comment in the program's units, mm: %s" % (tuple(round(v, 3) for v in box[1]),))
+    check(np.allclose(box[0], (-50 / 25.4, -50 / 25.4, -40 / 25.4)) and np.allclose(box[1], (50 / 25.4, 50 / 25.4, 1.0))
+          and len(getattr(box, "solids", None) or ()) == 2 and np.allclose(box.solids[0][4], (50 / 25.4, 50 / 25.4, 0.0)),
+          "the Stock takes the comment in the program's units, mm, and the inch cube of the other comment with it: %s"
+          % (tuple(round(v, 3) for v in box[1]),))
     wp = canon2.workpieces
     check(np.allclose(wp[0].points, wp[0].machine_points) and abs(wp[0].params["XMAX"] - 50 / 25.4) < 1e-9,
           "the preview's outline and the comment's params follow")
@@ -529,6 +628,8 @@ def main():
     bare.tick()
     check(not quiet and len(said) == 1 and "no Stock is drawn" in said[0],
           "a program with no WORKPIECE comment and no STOCK_BOX: said once (%s), and not about AXIS's own start-up program" % said)
+
+    check_workpieces(check, td)
 
     print("check-feed", "passed" if not fails else "FAILED (%d)" % fails)
     return 1 if fails else 0
