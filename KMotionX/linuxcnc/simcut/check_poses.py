@@ -1990,6 +1990,11 @@ def _tree(folder, names, changes=None):
 
 def unchanged(sphere):
     """A plan of ONE kind of coordinates gives build 1's arrays, to the bit."""
+    if not os.path.isfile(os.path.join(HERE, "dist", "5axis", "baseline", "kmotion_machine.py")):
+        # (a local frozen copy, not in the repository: a clone has none)
+        print("  --   the frozen copy is not at hand (%s): one kind of coordinates is not compared with it"
+              % os.path.join(HERE, "dist", "5axis", "baseline"))
+        return
     old = verified_copy()
     rng = np.random.default_rng(7)
     boat = renderer(*program_moves(text_of("boat-xyzac.ngc.xz")))
