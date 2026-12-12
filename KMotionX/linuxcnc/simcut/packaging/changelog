@@ -1,3 +1,33 @@
+dynomotion-cut-simulator (0.2.0-1) unstable; urgency=medium
+
+  * Machines with rotary axes: the block turns with a rotary table and the
+    tool leans with a head, in the preview and in a run.
+    - One or two rotary tables, or a head, on trivkins (gmoccapy's
+      XYZAB and XYZAC samples): described in [CUT_SIMULATOR] with
+      ROTARY_TABLE, ROTARY_HEAD and ROTARY_A, ROTARY_B, ROTARY_C.  A
+      single rotary axis is taken as a table.
+    - LinuxCNC's trunnion and dual rotary table kinematics
+      (xyzac-trt-kins, xyzbc-trt-kins, xyzab_tdr_kins), read from their
+      HAL pins, under the identity type (the block turns) and under TCP
+      (the tool leans), also in programs that switch between the two.
+    - The head kinematics 5axiskins and maxkins, and the nutating heads
+      xyzacb_trsrn and xyzbca_trsrn.
+    - Any other machine with rotary axes is shown as KMotionCNC shows it,
+      the program's tip and the tool turned by A, B and C.
+    The guide's "Rotary axes" part says how; the examples folder has a
+    program for each kind of machine.
+  * The tool is drawn leaning as it cuts, in gmoccapy too (0.1.2 drew it
+    by [DISPLAY] GEOMETRY, which gmoccapy's samples do not set, so there
+    it stood upright).
+  * The block is every (WORKPIECE,...) comment of the program together:
+    boxes, cylinders and tubes, each where LinuxCNC draws its outline
+    (with the work offset, G92 and G10 L2 R of its line).
+  * A tilted tool that keeps its angles along a move is cut as an exact
+    sweep: a groove's floor cut at fixed A and C is smooth instead of
+    faceted, and such moves are cut 3 to 7 times faster.
+
+ -- Dynomotion <support@dynomotion.com>  Fri, 11 Dec 2026 20:10:12 -0800
+
 dynomotion-cut-simulator (0.1.2-1) unstable; urgency=medium
 
   * The engine cuts an upright tool that travels on a slope as an exact
