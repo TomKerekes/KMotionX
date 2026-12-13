@@ -21,5 +21,9 @@ thunar
 mousepad
 gvfs
 udisks2
+# the clock from the network: a Windows PC keeps local time in its hardware clock, which Linux reads
+# as UTC (8 hours behind in California: apt refused the lists as "not valid yet"). The hook turns off
+# its rtcsync, so the PC's hardware clock is never written
+chrony
 # the "check disc" media check of the boot menu
 isomd5sum

@@ -59,6 +59,40 @@ echo "==== kmotion hook: VirtualBox Guest Additions (shared clipboard, window-si
     apt-get purge -y -q virtualbox-guest-additions-iso
 ) || true
 
+echo "==== kmotion hook: the clock from the network, the PC's hardware clock left alone"
+# chrony (kmotion.list.chroot) sets the clock once the network is up. Without it the stick took the
+# PC's hardware clock for UTC, and Windows keeps local time there: on a PC in California the stick
+# ran 8 hours behind and apt refused Debian's package lists as "not valid yet".
+# rtcsync (the kernel copies the time into the hardware clock every 11 minutes) is turned off: it
+# would write UTC there, and Windows on that PC would then show the wrong time.
+if [ -f /etc/chrony/chrony.conf ]; then
+    for f in /etc/chrony/chrony.conf /etc/chrony/conf.d/*.conf; do
+        if [ -f "$f" ]; then
+            sed -i 's/^[[:space:]]*rtcsync.*/# rtcsync - off in the KMotion live image: the PC hardware clock is left alone/' "$f"
+        fi
+    done
+    if grep -q '^[[:space:]]*rtcsync' /etc/chrony/chrony.conf /etc/chrony/conf.d/*.conf 2>/dev/null; then
+        echo "   - rtcsync is still on: chrony will write the PC's hardware clock"
+    else
+        echo "   - chrony sets the clock from the network; rtcsync is off"
+    fi
+else
+    echo "   - chrony is not installed: the clock stays as the PC's hardware clock has it"
+fi
+
+echo "==== kmotion hook: Realtek Wi-Fi (rtw88) power saving off"
+# A laptop's RTL8821CE went into deep power saving after a while and never woke ("mac power on
+# failed" in dmesg; no Wi-Fi until a reboot). Off for every rtw88 card: a little battery on a
+# laptop, nothing for other Wi-Fi cards. The driver is not in the initramfs: the file applies when
+# it loads from the image
+cat > /etc/modprobe.d/rtw88.conf <<'EOF'
+# KMotion live image (live/0100-kmotion.hook.chroot): a Realtek rtw88 Wi-Fi card (the RTL8821CE and
+# its kin) lost the connection after a while - "mac power on failed" in dmesg - until a reboot.
+# Its deep power saving and the PCIe link's power management are off.
+options rtw88_core disable_lps_deep=y
+options rtw88_pci disable_aspm=y
+EOF
+
 echo "==== kmotion hook: tidying"
 # the build trees' objects stay (a rebuild on the installed machine is incremental); the apt lists
 # and caches go (live-build cleans the rest)

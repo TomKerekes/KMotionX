@@ -34,6 +34,18 @@ volume's journal every second (`kmotion-persistence-commit.service`), both insta
 later, came back as an empty file. The KMotion tool saves as before, in place: the window is those
 few seconds.)
 
+The clock and Wi-Fi on real PCs (found on the 20261212 stick; both set by the hook, so they need
+no push before a build): Windows keeps local time in the PC's hardware clock and Linux reads it as
+UTC, so the stick ran 8 hours behind in California. apt refused the package lists as "not valid
+yet" (a web sign-in that failed at the same time likely had the same cause). The image now has `chrony`, which sets the clock from the
+network. Its `rtcsync` is commented out, so the hardware clock is never written and Windows on that
+PC keeps its time; on a disk install chrony likewise leaves the hardware clock alone. A laptop's
+Realtek RTL8821CE lost Wi-Fi after a while (`mac power on failed` in dmesg) until a reboot:
+`/etc/modprobe.d/rtw88.conf` turns off the deep power saving and PCIe ASPM of every rtw88 card
+(the driver is not in the initramfs, so the file applies as it loads). Neither is boot-tested in an
+image yet: after the next build, `chronyc tracking` should show a source and
+`cat /sys/module/rtw88_core/parameters/disable_lps_deep` Y on such a card.
+
 **Publishing**: the build leaves `kmotion-linuxcnc-<date>.iso` and `.iso.sha256` on the shared
 folder; both go to https://dynomotion.com/Software/LinuxCNC/ (LIVE-USB.md names that address). The
 ISO is over 4 GB: the web server must serve files that large (and should support resumed downloads).
