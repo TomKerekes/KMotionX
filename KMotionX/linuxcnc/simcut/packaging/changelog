@@ -1,3 +1,18 @@
+dynomotion-cut-simulator (0.2.1-1) unstable; urgency=medium
+
+  * A preview with the Stock for a GUI that has none: Touchy.  The package
+    has a gladevcp panel for an embedded tab (stock_tab.ui: one preview,
+    buttons sized for a finger, a line for the Stock's messages) and its
+    handler (stock_gladevcp.py).  Two lines of the ini file, EMBED_TAB_NAME
+    and EMBED_TAB_COMMAND, put the tab into Touchy; the guide has them.
+  * The handler puts the Stock into a gladevcp panel of your own too: into
+    its first HAL_Gremlin, or the one named with -U gremlin=<id>.
+  * A preview in such a tab is painted when the tab comes into view
+    (LinuxCNC's gremlin leaves it as the page before had it until the
+    preview next redraws).
+
+ -- Dynomotion <support@dynomotion.com>  Mon, 14 Dec 2026 15:29:05 -0800
+
 dynomotion-cut-simulator (0.2.0-1) unstable; urgency=medium
 
   * Machines with rotary axes: the block turns with a rotary table and the

@@ -83,7 +83,7 @@ jobs:
         run: |
           version=${GITHUB_REF_NAME#cut-simulator-v}
           cat > notes.md <<NOTES
-          Material removal in LinuxCNC's G-code preview (AXIS and gmoccapy), for LinuxCNC 2.10 of
+          Material removal in LinuxCNC's G-code preview (AXIS, gmoccapy, a tab for Touchy), for LinuxCNC 2.10 of
           August 2026 or later. No Dynomotion hardware is needed.
 
           Take the package of your Debian release and CPU (\`deb12\`: Debian 12, \`deb13\`: Debian 13;
