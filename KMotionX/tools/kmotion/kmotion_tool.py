@@ -116,6 +116,7 @@ class MainWindow(QMainWindow):
         self.config.busy.connect(self.on_busy)
         self.console_screen = ConsoleScreen(km)
         self.tabs.addTab(self.console_screen, "Console")
+        self.console_screen.busy.connect(lambda on: self.on_busy(on, "link test in progress"))
         self.setCentralWidget(self.tabs)
         # console dock
         self.console = QPlainTextEdit()
@@ -144,6 +145,7 @@ class MainWindow(QMainWindow):
         self.statusBar().addWidget(self.sb_board)
         self.statusBar().addPermanentWidget(self.sb_link)
         self.last_status_t = 0
+        self.busy_what = None                # what holds the board while polling is paused
         # polling
         self.poller = StatusPoller(km)
         self.poller.status.connect(self.on_status)
@@ -177,13 +179,17 @@ class MainWindow(QMainWindow):
         self.axis.update_status(st)
         self.program.update_status(st)
         self.config.update_status(st)
+        if self.busy_what:                   # a status read before the pause, delivered after it: the bar keeps
+            self.last_status_t = 0           # saying what holds the board, and does not go on to count "no status"
+            return
         self.sb_link.setText(f"status {st.TimeStamp:.1f} s  threads {st.ThreadActive & 0xfe:#04x}  enables {st.Enables & 0xffff:#06x}")
 
-    def on_busy(self, on):
+    def on_busy(self, on, what="flash operation in progress"):
         self.poller.pause(on)
+        self.busy_what = what if on else None
         if on:
             self.last_status_t = 0           # no "no status for N s" while we are deliberately quiet
-            self.sb_link.setText("status paused: flash operation in progress")
+            self.sb_link.setText("status paused: " + what)
 
     def on_lost(self, msg):
         self.sb_link.setText(f"no status: {msg}")
@@ -209,6 +215,9 @@ class MainWindow(QMainWindow):
             self.km.capture_console()
 
     def closeEvent(self, ev):
+        if self.console_screen.testing():    # the link test cannot be abandoned midway, and it uses the connection
+            ev.ignore()
+            return
         self.save_window()
         self.poller.stop()
         super().closeEvent(ev)
@@ -254,6 +263,7 @@ def main():
     w.show()
     rc = app.exec()
     w.save_window()                      # Ctrl-C (app.quit) ends without a closeEvent
+    w.console_screen.finish()            # a link test still running ends before the connection does
     w.poller.stop()
     km.close()
     return rc

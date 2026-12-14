@@ -6,6 +6,7 @@
  * commands. Console output from the board and the library's error messages are queued
  * here and read out by the Python side.
  */
+#include <atomic>
 #include <cstdio>
 #include <cstring>
 #include <deque>
@@ -13,6 +14,7 @@
 #include <string>
 #include <thread>
 #include <chrono>
+#include <vector>
 #include "KMotionDLL.h"
 
 static std::mutex g_mx;
@@ -182,6 +184,126 @@ int kmx_flash_new_version(void *h, const char *path, int timeout_s)
         rc = 3;
     }
     km->ReleaseToken();
+    return rc;
+}
+
+// The link's throughput, as the "Test USB/Ethernet" button of the Windows C# example
+// SimpleFormsCS measures it: nwords 32-bit words (a counting pattern) go into the board's
+// gather buffer as hex text (SetGatherHex 0 nwords, then per_line words a line: the firmware
+// reads 8 a line on a KFLOP and 256 on a Kogna), then come back (GetGatherHex) and are
+// compared. Each half holds the board token, so no other client reaches the board during it,
+// and the first nwords words of the gather buffer are overwritten.
+//   - The lines are made before the clock starts: the times are the link's, not sprintf's.
+//   - The upload's clock stops when the board has answered a Version sent behind the data, that
+//     is when it has taken every line (SimpleFormsCS stops at its last write, with the tail
+//     still in the PC's buffers). The chars counted are SimpleFormsCS's: the data lines' text
+//     out, the reply lines as read back in.
+//   - Neither half can be abandoned midway (the board counts the words in, and sends every word
+//     asked for), so there is no cancel; a download that goes wrong is read to its end.
+// Returns 0 done, 1 no token (board busy or not connected), 2 a write failed, 3 a read timed
+// out, each of them plus 10 when it happened in the download (the upload's numbers stand), 4 bad
+// data (*bad_word: the first word that differs, or where a line was no hex), 5 bad arguments.
+// kmx_link_progress, from any thread: 0 idle, 1 upload, 2 download; *words done.
+static std::atomic<int> g_link_phase{0}, g_link_words{0};
+int kmx_link_progress(int *words)
+{
+    if (words) *words = g_link_words.load();
+    return g_link_phase.load();
+}
+int kmx_link_test(void *h, int nwords, int per_line, double *up_s, long long *up_chars,
+                  double *down_s, long long *down_chars, int *bad_word)
+{
+    CKMotionDLL *km = (CKMotionDLL *) h;
+    typedef std::chrono::steady_clock clk;
+    auto since = [](clk::time_point t) { return std::chrono::duration<double>(clk::now() - t).count(); };
+    *up_s = *down_s = 0;
+    *up_chars = *down_chars = 0;
+    *bad_word = -1;
+    if (nwords <= 0 || per_line <= 0 || per_line * 9 > MAX_LINE - 16) return 5;
+    std::vector<std::string> lines;
+    lines.reserve(nwords / per_line + 1);
+    std::string line;
+    for (int i = 0; i < nwords; i++) {
+        char hex[16];
+        snprintf(hex, sizeof hex, "%08X", (unsigned) i);
+        line += hex;
+        if (i % per_line == per_line - 1 || i == nwords - 1) {
+            lines.push_back(line);
+            line.clear();
+        } else {
+            line += ' ';
+        }
+    }
+    char cmd[64], reply[MAX_LINE + 1];
+    int rc = 0;
+
+    // PC -> board
+    g_link_words = 0;
+    g_link_phase = 1;
+    if (km->WaitToken(false, 5000, "link test") != KMOTION_LOCKED) { g_link_phase = 0; return 1; }
+    clk::time_point t0 = clk::now();
+    snprintf(cmd, sizeof cmd, "SetGatherHex 0 %d", nwords);
+    if (km->WriteLine(cmd)) rc = 2;
+    for (size_t k = 0; !rc && k < lines.size(); k++) {
+        if (km->WriteLine(lines[k].c_str())) { rc = 2; break; }
+        *up_chars += (long long) lines[k].size();
+        long long done = (long long) (k + 1) * per_line;
+        g_link_words = done < nwords ? (int) done : nwords;
+    }
+    if (!rc) {
+        if (km->WriteLine("Version")) rc = 2;
+        else if (km->ReadLineTimeOut(reply, 30000)) rc = 3;
+    }
+    *up_s = since(t0);
+    km->ReleaseToken();
+
+    // board -> PC
+    if (!rc) {
+        g_link_words = 0;
+        g_link_phase = 2;
+        if (km->WaitToken(false, 5000, "link test") != KMOTION_LOCKED) { g_link_phase = 0; return 11; }
+        clk::time_point t1 = clk::now();
+        snprintf(cmd, sizeof cmd, "GetGatherHex 0 %d", nwords);
+        if (km->WriteLine(cmd)) rc = 12;
+        int i = 0;
+        bool garbage = false;
+        while (!rc && !garbage && i < nwords) {
+            if (km->ReadLineTimeOut(reply, 10000)) { rc = 13; break; }
+            *down_chars += (long long) strlen(reply);
+            const char *p = reply;
+            int got = 0;
+            for (;;) {
+                while (*p == ' ') p++;
+                if (*p == 0 || *p == '\r' || *p == '\n') break;
+                unsigned w = 0;
+                int digits = 0;
+                for (; digits < 8; digits++, p++) {
+                    int c = (unsigned char) *p, d;
+                    if (c >= '0' && c <= '9') d = c - '0';
+                    else if (c >= 'A' && c <= 'F') d = c - 'A' + 10;
+                    else if (c >= 'a' && c <= 'f') d = c - 'a' + 10;
+                    else break;
+                    w = w << 4 | (unsigned) d;
+                }
+                if (!digits || !(*p == ' ' || *p == 0 || *p == '\r' || *p == '\n') || i >= nwords) { garbage = true; break; }
+                if (w != (unsigned) i && *bad_word < 0) *bad_word = i;
+                i++;
+                got++;
+            }
+            if (!got) garbage = true;
+            g_link_words = i;
+        }
+        *down_s = since(t1);
+        if (garbage) {
+            if (*bad_word < 0) *bad_word = i;
+            // whatever else the board has to say, so that it does not answer the next command
+            clk::time_point t2 = clk::now();
+            while (since(t2) < 30 && km->ReadLineTimeOut(reply, 500) == 0) { }
+        }
+        km->ReleaseToken();
+        if (!rc && *bad_word >= 0) rc = 4;
+    }
+    g_link_phase = 0;
     return rc;
 }
 

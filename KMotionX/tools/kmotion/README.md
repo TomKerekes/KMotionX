@@ -81,6 +81,18 @@ same board; the board token serializes the commands.
   Up/Down recall the history, Tab completes command names from `commands.txt` (169 names
   from the help's alphabetical list). Board printf output appears here too once the console
   is captured with the checkbox in the dock.
+  **Test USB/Ethernet**, at the top, measures the link's throughput the way the button of that
+  name does in the Windows C# example SimpleFormsCS: a counting pattern of 32-bit words goes
+  into the board's gather buffer as hex text (`SetGatherHex`) and comes back (`GetGatherHex`),
+  compared word by word; 1,000,000 words on a Kogna (256 a line), 100,000 on a KFLOP (8 a
+  line). The two boxes show each direction as SimpleFormsCS does ("PC->KFLOP N=100000 Int32,
+  Time=... sec, ...KBytes/sec": the hex text's bytes, 9 for each word), and the lines go to
+  the screen's log. The timed loop is `kmx_link_test` in the shim, so Python is not in the
+  measurement, and the upload's clock stops when the board has answered a `Version` sent
+  behind the data (SimpleFormsCS stops at its last write). It overwrites the gather buffer
+  and holds the board for each direction, so status polling pauses and other clients wait:
+  do not run it while LinuxCNC runs. It cannot be stopped midway (the board counts the words in);
+  a KFLOP on a VirtualBox USB 1.1 controller takes about a minute, nearly all of it upload.
 
 Status: all five screens built and exercised against the Kogna (status, bit toggles,
 compile, channel upload/download round trip, console sends). The specification is the

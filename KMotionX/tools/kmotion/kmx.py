@@ -276,6 +276,12 @@ def lib():
         l.kmx_out_name.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_char_p, ctypes.c_int]
         l.kmx_list_locations.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_int), ctypes.c_int]
         l.kmx_usb_location.argtypes = [ctypes.c_void_p]
+        if hasattr(l, "kmx_link_test"):          # a libkmx_c.so built before the link test has none
+            l.kmx_link_test.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_int,
+                                        ctypes.POINTER(ctypes.c_double), ctypes.POINTER(ctypes.c_longlong),
+                                        ctypes.POINTER(ctypes.c_double), ctypes.POINTER(ctypes.c_longlong),
+                                        ctypes.POINTER(ctypes.c_int)]
+            l.kmx_link_progress.argtypes = [ctypes.POINTER(ctypes.c_int)]
         global KMOTION_LOCKED, KMOTION_IN_USE, KMOTION_READY, KMOTION_NOT_CONNECTED, KMOTION_TIMEOUT
         KMOTION_LOCKED, KMOTION_IN_USE, KMOTION_READY, KMOTION_NOT_CONNECTED, KMOTION_TIMEOUT = (l.kmx_const(i) for i in range(5))
         size = l.kmx_status_size()
@@ -341,6 +347,30 @@ class KMotion:
         arr = (ctypes.c_int * 64)()
         n = self._l.kmx_list_locations(self._h, arr, 64)
         return [arr[i] for i in range(max(n, 0))]
+
+    # ---- the link's throughput ----
+    def link_test(self, nwords, per_line):
+        """SimpleFormsCS's "Test USB/Ethernet": nwords 32-bit words as hex text into the board's
+        gather buffer (per_line words a line: 8 on a KFLOP, 256 on a Kogna) and back, compared.
+        Holds the board for each half and overwrites the gather buffer's first nwords words.
+        Returns (rc, upload seconds, upload chars, download seconds, download chars, bad word):
+        rc 0 done, 1 no token, 2 write failed, 3 read timed out (each plus 10 when it happened in
+        the download: the upload's numbers stand), 4 bad data at the bad word"""
+        if not hasattr(self._l, "kmx_link_test"):
+            raise KMotionError("libkmx_c.so is older than this tool: make -C KMotionX/tools/kmotion/shim")
+        up_s, down_s = ctypes.c_double(0), ctypes.c_double(0)
+        up_n, down_n = ctypes.c_longlong(0), ctypes.c_longlong(0)
+        bad = ctypes.c_int(-1)
+        rc = self._l.kmx_link_test(self._h, nwords, per_line, ctypes.byref(up_s), ctypes.byref(up_n),
+                                   ctypes.byref(down_s), ctypes.byref(down_n), ctypes.byref(bad))
+        return rc, up_s.value, up_n.value, down_s.value, down_n.value, bad.value
+
+    def link_progress(self):
+        """(phase, words done) of a link_test running in another thread: phase 0 idle, 1 upload, 2 download"""
+        if not hasattr(self._l, "kmx_link_progress"):
+            return 0, 0
+        words = ctypes.c_int(0)
+        return self._l.kmx_link_progress(ctypes.byref(words)), words.value
 
     # ---- C programs ----
     def compile_load(self, path, thread):
