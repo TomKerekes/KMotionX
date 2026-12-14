@@ -60,6 +60,34 @@ keep yours and add this line to it instead:
 rcfile = "/usr/lib/dynomotion-cut-simulator/stock_rc.py"; exec(open(rcfile).read())
 ```
 
+### A GUI without a preview: Touchy
+
+Touchy has no preview and runs no `USER_COMMAND_FILE`, but it shows a program in a tab of its
+own (`EMBED_TAB_NAME`, `EMBED_TAB_COMMAND`). The package has a tab with the preview and the
+Stock in it, a gladevcp panel:
+
+```ini
+[DISPLAY]
+DISPLAY = touchy
+EMBED_TAB_NAME = Stock
+EMBED_TAB_COMMAND = gladevcp -x {XID} -u /usr/lib/dynomotion-cut-simulator/stock_gladevcp.py /usr/lib/dynomotion-cut-simulator/stock_tab.ui
+```
+
+The tab has one preview and buttons sized for a finger: **Stock** and **Paths** show or hide the
+material and the program's lines, **Zoom +** and **Zoom -**, **View** steps through 3D, top,
+front and side, **Clear** removes the live plot and the executed path. A drag on the preview
+turns the view. What the Stock has to say about a program appears in a line under the preview.
+
+- A gladevcp panel of your own works the same way: `stock_gladevcp.py` puts the Stock into the
+  panel's first `HAL_Gremlin` (or the one named with `-U gremlin=<its id>`). The file's first
+  lines name the handlers a panel's buttons can use.
+- Put the Stock into one preview only. Each has a cutting engine of its own: LinuxCNC's sample
+  panel with four previews would cut everything four times.
+- The tab has no buttons for tool images: without them a tool cuts as a flat end mill of its
+  tool table diameter. Images given to the tools in AXIS or gmoccapy are used here too (they
+  are in the tool table).
+- Tested with Touchy on LinuxCNC's simulator, with a mouse standing in for the finger.
+
 ## The block of stock
 
 The program says what it is cut from, in a comment before its first move (LinuxCNC 2.10's

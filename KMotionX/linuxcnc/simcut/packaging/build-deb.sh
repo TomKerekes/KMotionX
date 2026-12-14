@@ -58,6 +58,8 @@ install -m 644 "$simcut/stock_rc.py" "$simcut/kmotion_stock.py" "$simcut/kmotion
 # the kinematics read from the ini and HAL files' text: a module of its own, taken when it is there
 [ ! -f "$simcut/kmotion_kinscan.py" ] || install -m 644 "$simcut/kmotion_kinscan.py" "$lib/"
 install -m 755 "$simcut/tool_dialog.py" "$simcut/tool_image.py" "$lib/"
+# the Stock in a gladevcp panel (a tab of Touchy, which has no preview of its own): the handler and a panel
+install -m 644 "$simcut/stock_gladevcp.py" "$simcut/stock_tab.ui" "$lib/"
 install -m 644 "$module" "$lib/"
 strip --strip-unneeded "$lib"/kmotion_simcut.*.so
 install -m 644 "$simcut"/pictures/*.png "$lib/pictures/"

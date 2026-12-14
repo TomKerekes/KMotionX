@@ -1,0 +1,164 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- stock_tab.ui : a gladevcp panel with the preview and the Stock, for a GUI's embedded tab
+     (Touchy has no preview of its own).  Copyright (c) 2026 DynoMotion Incorporated.  MIT.
+
+     [DISPLAY]
+     EMBED_TAB_NAME = Stock
+     EMBED_TAB_COMMAND = gladevcp -x {XID} -u <this folder>/stock_gladevcp.py <this folder>/stock_tab.ui
+
+     One HAL_Gremlin (the Stock has one engine per preview), a column of buttons sized for a
+     finger, and a line for what the Stock has to say.  The buttons' handlers are in
+     stock_gladevcp.py.  A drag on the preview turns the view. -->
+<interface>
+  <requires lib="gtk+" version="3.0"/>
+  <object class="GtkWindow" id="window1">
+    <property name="can_focus">False</property>
+    <child>
+      <object class="GtkBox" id="stock_panel">
+        <property name="visible">True</property>
+        <property name="can_focus">False</property>
+        <property name="orientation">vertical</property>
+        <property name="spacing">2</property>
+        <child>
+          <object class="GtkBox" id="stock_row">
+            <property name="visible">True</property>
+            <property name="can_focus">False</property>
+            <property name="spacing">2</property>
+            <child>
+              <object class="HAL_Gremlin" id="hal_gremlin1">
+                <property name="visible">True</property>
+                <property name="view">p</property>
+                <property name="enable_dro">False</property>
+                <property name="show_velocity">False</property>
+                <property name="show_dtg">False</property>
+              </object>
+              <packing>
+                <property name="expand">True</property>
+                <property name="fill">True</property>
+                <property name="position">0</property>
+              </packing>
+            </child>
+            <child>
+              <object class="GtkBox" id="stock_buttons">
+                <property name="visible">True</property>
+                <property name="can_focus">False</property>
+                <property name="orientation">vertical</property>
+                <property name="spacing">2</property>
+                <property name="homogeneous">True</property>
+                <child>
+                  <object class="GtkToggleButton" id="stock_show">
+                    <property name="label">Stock</property>
+                    <property name="width_request">84</property>
+                    <property name="visible">True</property>
+                    <property name="can_focus">False</property>
+                    <property name="active">True</property>
+                    <property name="tooltip_text">Show or hide the Stock (the material removal)</property>
+                    <signal name="toggled" handler="on_stock_show_toggled" swapped="no"/>
+                  </object>
+                  <packing>
+                    <property name="expand">True</property>
+                    <property name="fill">True</property>
+                    <property name="position">0</property>
+                  </packing>
+                </child>
+                <child>
+                  <object class="GtkToggleButton" id="stock_paths">
+                    <property name="label">Paths</property>
+                    <property name="visible">True</property>
+                    <property name="can_focus">False</property>
+                    <property name="active">True</property>
+                    <property name="tooltip_text">Show or hide the program's path lines (the cut surface shows better without them)</property>
+                    <signal name="toggled" handler="on_stock_paths_toggled" swapped="no"/>
+                  </object>
+                  <packing>
+                    <property name="expand">True</property>
+                    <property name="fill">True</property>
+                    <property name="position">1</property>
+                  </packing>
+                </child>
+                <child>
+                  <object class="GtkButton" id="stock_zoom_in">
+                    <property name="label">Zoom +</property>
+                    <property name="visible">True</property>
+                    <property name="can_focus">False</property>
+                    <signal name="clicked" handler="on_stock_zoom_in_clicked" swapped="no"/>
+                  </object>
+                  <packing>
+                    <property name="expand">True</property>
+                    <property name="fill">True</property>
+                    <property name="position">2</property>
+                  </packing>
+                </child>
+                <child>
+                  <object class="GtkButton" id="stock_zoom_out">
+                    <property name="label">Zoom -</property>
+                    <property name="visible">True</property>
+                    <property name="can_focus">False</property>
+                    <signal name="clicked" handler="on_stock_zoom_out_clicked" swapped="no"/>
+                  </object>
+                  <packing>
+                    <property name="expand">True</property>
+                    <property name="fill">True</property>
+                    <property name="position">3</property>
+                  </packing>
+                </child>
+                <child>
+                  <object class="GtkButton" id="stock_view">
+                    <property name="label">View</property>
+                    <property name="visible">True</property>
+                    <property name="can_focus">False</property>
+                    <property name="tooltip_text">The next view: 3D, top, front, side</property>
+                    <signal name="clicked" handler="on_stock_view_clicked" swapped="no"/>
+                  </object>
+                  <packing>
+                    <property name="expand">True</property>
+                    <property name="fill">True</property>
+                    <property name="position">4</property>
+                  </packing>
+                </child>
+                <child>
+                  <object class="GtkButton" id="stock_clear">
+                    <property name="label">Clear</property>
+                    <property name="visible">True</property>
+                    <property name="can_focus">False</property>
+                    <property name="tooltip_text">Clear the live plot and the executed path</property>
+                    <signal name="clicked" handler="on_stock_clear_clicked" swapped="no"/>
+                  </object>
+                  <packing>
+                    <property name="expand">True</property>
+                    <property name="fill">True</property>
+                    <property name="position">5</property>
+                  </packing>
+                </child>
+              </object>
+              <packing>
+                <property name="expand">False</property>
+                <property name="fill">True</property>
+                <property name="position">1</property>
+              </packing>
+            </child>
+          </object>
+          <packing>
+            <property name="expand">True</property>
+            <property name="fill">True</property>
+            <property name="position">0</property>
+          </packing>
+        </child>
+        <child>
+          <object class="GtkLabel" id="stock_message">
+            <property name="visible">True</property>
+            <property name="can_focus">False</property>
+            <property name="xalign">0</property>
+            <property name="wrap">True</property>
+            <property name="label"></property>
+          </object>
+          <packing>
+            <property name="expand">False</property>
+            <property name="fill">True</property>
+            <property name="position">1</property>
+          </packing>
+        </child>
+      </object>
+    </child>
+  </object>
+</interface>
