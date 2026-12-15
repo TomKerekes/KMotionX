@@ -1,3 +1,13 @@
+dynomotion-cut-simulator (0.2.2-1) unstable; urgency=medium
+
+  * The Touchy tab: a drag in the top, front or side view turns the part
+    at the size it had.  LinuxCNC's preview switches such a view to
+    perspective at a distance that shows the part far away, small in the
+    box of the machine's limits; the handler now sets the distance at
+    that switch so that the nearest face of the program keeps its size.
+
+ -- Dynomotion <support@dynomotion.com>  Tue, 15 Dec 2026 15:21:49 -0800
+
 dynomotion-cut-simulator (0.2.1-1) unstable; urgency=medium
 
   * A preview with the Stock for a GUI that has none: Touchy.  The package
