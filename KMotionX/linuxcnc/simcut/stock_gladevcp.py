@@ -21,7 +21,12 @@
 #     on_stock_view_clicked       the next view: perspective, top (Z), front (Y), side (X)
 #     on_stock_clear_clicked      clears the live plot and the executed path
 # A GtkLabel with the id stock_message shows what the Stock has to say about a program.
+#
+# Two things LinuxCNC's gremlin does in such a tab are put right here: every preview of the panel is
+# painted when its tab comes into view (redraw_when_shown), and the Stock's preview keeps the part's
+# size when a finger turns a flat view (keep_size_when_turned).
 import logging
+import math
 import os
 import sys
 
@@ -73,6 +78,43 @@ def redraw_when_shown(gremlin):
         return False
     gremlin.add_events(Gdk.EventMask.VISIBILITY_NOTIFY_MASK)
     gremlin.connect("visibility-notify-event", shown)
+
+
+def view_depth(gremlin):
+    """How deep the program's extents are along the line of sight (machine units; 0 when unknown)."""
+    try:
+        size = [abs(float(s)) for s in gremlin.extents_info()[1][:3]]
+        if max(size) > 1e9:                                 # no moves in the preview
+            return 0.0
+        modelview = getattr(gremlin, "modelview", None)     # its third row is the line of sight
+        if modelview is not None:
+            return sum(abs(float(modelview[2][i])) * size[i] for i in range(3))
+        axis = {"x": 0, "y": 1, "y2": 1, "z": 2, "z2": 2}.get(getattr(gremlin, "current_view", ""))
+        return size[axis] if axis is not None else 0.0
+    except Exception:
+        return 0.0
+
+
+def keep_size_when_turned(gremlin):
+    """The part keeps its size on the screen when a finger turns a flat view (top, front, side).
+    LinuxCNC's rotate() switches such a view to perspective and keeps the eye's distance, which the
+    two read differently (a flat view is distance ** .55555 wide to each side, a perspective view
+    distance * tan(fovy / 2) high): the part jumps far away, small in the box of the machine's
+    limits.  At that switch the distance is set to the one that shows the nearest face of the
+    program's extents at the size the flat view had it.  What lies behind it looks smaller, as
+    perspective has it: nothing grows and nothing leaves the view, however deep the part is."""
+    rotate = gremlin.rotate
+
+    def rotate_at_the_same_size(x, y):
+        try:
+            if not gremlin.perspective:
+                width, height = max(1, gremlin.winfo_width()), max(1, gremlin.winfo_height())
+                half_height = abs(gremlin.distance or 1.0) ** .55555 * height / width
+                gremlin.distance = half_height / math.tan(math.radians(gremlin.fovy) / 2.0) + view_depth(gremlin) / 2.0
+        except Exception:
+            log.exception("the eye's distance as a flat view is turned")
+        return rotate(x, y)
+    gremlin.rotate = rotate_at_the_same_size                # glnav's rotateOrTranslate / translateOrRotate call self.rotate
 
 
 class StockTab:
@@ -181,6 +223,10 @@ def get_handlers(halcomp, builder, useropts):
                 redraw_when_shown(g)
             except Exception:
                 log.exception("redraw_when_shown")
+    try:                                                   # the Stock's preview: no jump as a flat view is turned
+        keep_size_when_turned(gremlin)
+    except Exception:
+        log.exception("keep_size_when_turned")
     if builder.get_object("stock_panel") is not None:      # stock_tab.ui: the dimensions in the machine's units
         try:                                               # (a panel of your own sets metric_units itself)
             units = (gremlin.inifile.find("TRAJ", "LINEAR_UNITS") or "mm").strip().lower()

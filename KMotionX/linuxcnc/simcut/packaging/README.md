@@ -76,7 +76,9 @@ EMBED_TAB_COMMAND = gladevcp -x {XID} -u /usr/lib/dynomotion-cut-simulator/stock
 The tab has one preview and buttons sized for a finger: **Stock** and **Paths** show or hide the
 material and the program's lines, **Zoom +** and **Zoom -**, **View** steps through 3D, top,
 front and side, **Clear** removes the live plot and the executed path. A drag on the preview
-turns the view. What the Stock has to say about a program appears in a line under the preview.
+turns the view; from the top, front or side view the part keeps its size as it turns (LinuxCNC's
+own previews show it far away then). What the Stock has to say about a program appears in a line
+under the preview.
 
 - A gladevcp panel of your own works the same way: `stock_gladevcp.py` puts the Stock into the
   panel's first `HAL_Gremlin` (or the one named with `-U gremlin=<its id>`). The file's first
