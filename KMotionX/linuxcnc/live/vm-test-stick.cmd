@@ -21,7 +21,7 @@ echo writing the image onto %DISK% ...
 %VBM% convertfromraw "%~1" "%DISK%" --format VDI || exit /b 1
 %VBM% modifymedium disk "%DISK%" --resize %MB% || exit /b 1
 %VBM% createvm --name "%NAME%" --ostype Debian_64 --register || exit /b 1
-%VBM% modifyvm "%NAME%" --memory 4096 --cpus 2 --vram 128 --graphicscontroller vboxsvga --mouse usbtablet --usb on --usbohci on --clipboard-mode bidirectional --audio-enabled off --boot1 disk --boot2 none
+%VBM% modifyvm "%NAME%" --memory 4096 --cpus 2 --vram 128 --graphicscontroller vboxsvga --mouse usbtablet --usbxhci on --clipboard-mode bidirectional --audio-enabled off --boot1 disk --boot2 none
 if not "%~3"=="" ( %VBM% modifyvm "%NAME%" --nic2 bridged --bridgeadapter2 "%~3" --nicpromisc2 allow-all || exit /b 1 )
 %VBM% storagectl "%NAME%" --name SATA --add sata --controller IntelAhci --portcount 2 || exit /b 1
 %VBM% storageattach "%NAME%" --storagectl SATA --port 0 --device 0 --type hdd --medium "%DISK%" || exit /b 1

@@ -38,7 +38,7 @@ for /f "usebackq tokens=1,* delims==" %%a in ("%INFO%") do if "%%a"=="CfgFile" s
 del "%INFO%"
 if "%CFG%"=="" ( echo could not find where VirtualBox put the VM ^(showvminfo gave no CfgFile^) & exit /b 1 )
 for %%f in ("%CFG%") do set VMDIR=%%~dpf
-%VBM% modifyvm "%NAME%" --memory %RAM% --cpus %CPUS% --vram 128 --graphicscontroller vboxsvga --usb on --usbohci on --clipboard-mode bidirectional --draganddrop bidirectional --audio-enabled off --nic1 nat || exit /b 1
+%VBM% modifyvm "%NAME%" --memory %RAM% --cpus %CPUS% --vram 128 --graphicscontroller vboxsvga --usbxhci on --clipboard-mode bidirectional --draganddrop bidirectional --audio-enabled off --nic1 nat || exit /b 1
 if not "%~2"=="" %VBM% modifyvm "%NAME%" --nic2 bridged --bridgeadapter2 "%~2" --cableconnected2 on || exit /b 1
 %VBM% createmedium disk --filename "%VMDIR%%NAME%.vdi" --size %DISK% || exit /b 1
 %VBM% storagectl "%NAME%" --name SATA --add sata --controller IntelAhci || exit /b 1
@@ -54,7 +54,9 @@ if exist "%GAISO%" (
 )
 rem a KFLOP on USB goes to the VM when it is plugged in (and comes back after a flash or a power cycle, when it
 rem re-enumerates): its own id 0403:f231, or FTDI's default 0403:6001 (an older EEPROM; also the Kogna's COM port).
-rem Full-speed devices: the OHCI controller serves them
+rem The controller is xHCI (USB 3.0, in VirtualBox 7's base package), not OHCI (--usb on / --usbohci on), which
+rem serves these full-speed devices too but took 4.8 ms for every transfer where xHCI takes 0.9 ms
+rem (INSTALL.md, "The VM's USB controller")
 rem Ids only - no revision, serial or strings: a filter pinned to them (what the GUI's "add filter from device"
 rem makes) can fail to match and leaves the device "Busy", to be ticked by hand at every start
 %VBM% usbfilter add 0 --target "%NAME%" --name KFLOP --vendorid 0403 --productid f231 || exit /b 1

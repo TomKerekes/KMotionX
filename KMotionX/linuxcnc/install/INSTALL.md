@@ -7,7 +7,7 @@ The scripts are in this folder: `vm-create.cmd` / `vm-create.sh` make the VM on 
 ## 1. What you need
 
 - A host whose processor virtualization (Intel VT-x, AMD-V) is enabled in the BIOS: Task Manager > Performance > CPU shows "Virtualization: Enabled". Disabled, the VM stops at once with "VT-x is disabled in the BIOS"; the switch is in the BIOS setup under Advanced > CPU or, on Lenovo, Security > Virtualization (`QUICKSTART.md`, step 1).
-- A host with Oracle VirtualBox 7 installed (skip this if it already is): the installer for your host from https://www.virtualbox.org/wiki/Downloads ("Windows hosts" on Windows; on Linux the distribution's package or Oracle's), installed with its defaults. `vm-create.cmd` runs it from `C:\Program Files\Oracle\VirtualBox`, `vm-create.sh` needs `VBoxManage` on the PATH. The Extension Pack is not needed: the KFLOP's USB interface (FTDI 0403:6001, the FT232/FT245 family) is a USB 2.0 full-speed device, 12 Mbit/s, and VirtualBox's built-in OHCI controller (labelled USB 1.1) serves full-speed devices; the pack only adds the high-speed and USB 3 controllers, which the KFLOP cannot use. A VM that has the pack and an xHCI controller works as well.
+- A host with Oracle VirtualBox 7 installed (skip this if it already is): the installer for your host from https://www.virtualbox.org/wiki/Downloads ("Windows hosts" on Windows; on Linux the distribution's package or Oracle's), installed with its defaults. `vm-create.cmd` runs it from `C:\Program Files\Oracle\VirtualBox`, `vm-create.sh` needs `VBoxManage` on the PATH. The Extension Pack is not needed: the VM uses the USB 3.0 (xHCI) controller, which is in VirtualBox's base package since 7.0 (its changelog: "The EHCI and XHCI USB controller devices are now part of the open source base package"). The KFLOP's USB interface (FTDI 0403:6001, the FT232/FT245 family) is a full-speed device, 12 Mbit/s, which the OHCI controller (labelled USB 1.1) serves too, but several times slower ("The VM's USB controller" in step 2).
 - The Debian 13 "netinst" ISO, `debian-13.x.x-amd64-netinst.iso`, from debian.org (about 700 MB). The VM downloads the rest during the install, so the host needs internet.
 - For the Kogna: the host's network interface on the Kogna's network, which the VM gets a bridged adapter on. With its IP setting 0 the Kogna looks for a DHCP server: on a network with a router it takes the router's address (then the interface is the PC's own connection to that network), alone on a cable to a spare port it finds none and becomes the DHCP server itself, handing out 192.168.113.x (a USB-Ethernet adapter on the laptop, here). With a fixed IP set in the Kogna, the interface on that network. For a KFLOP: a USB port; the VM takes the board through a USB filter.
 - The board must run the firmware this tree carries (`DSP_KOGNA/DSPKOGNA.out`, `DSP_KFLOP/DSPKFLOP.out`): kmotion-motion checks the build stamp when it connects and refuses Machine on with both builds named until they match. The KMotion tool's Config & Flash screen flashes it (or KMotion on Windows).
@@ -27,7 +27,21 @@ and run it from a command prompt (Windows: Start, type `cmd`) in the folder you 
 
 Run it without the adapter name once to see the host's adapters as VirtualBox names them (`VBoxManage list bridgedifs`). The optional third argument is a shared folder, mounted at `/mnt/kmotion` in the VM once the Guest Additions are in.
 
-By hand instead: New VM, type Linux / Debian (64-bit), 4 GB memory, 2 CPUs, a 40 GB disk; Display: VBoxSVGA, 128 MB (VMSVGA left a frozen console after the first reboot on one host); Network: adapter 1 NAT (internet), adapter 2 bridged to the host's interface to the Kogna, cable connected; USB: enabled, the OHCI (USB 1.1) controller is enough, filters with vendor 0403 and products f231 (the KFLOP) and 6001 (a KFLOP with FTDI's default id, the Kogna's COM port); Storage: the ISO in the optical drive. The script does exactly this.
+By hand instead: New VM, type Linux / Debian (64-bit), 4 GB memory, 2 CPUs, a 40 GB disk; Display: VBoxSVGA, 128 MB (VMSVGA left a frozen console after the first reboot on one host); Network: adapter 1 NAT (internet), adapter 2 bridged to the host's interface to the Kogna, cable connected; USB: enabled, the USB 3.0 (xHCI) controller (not 1.1 or 2.0, see below), filters with vendor 0403 and products f231 (the KFLOP) and 6001 (a KFLOP with FTDI's default id, the Kogna's COM port); Storage: the ISO in the optical drive. The script does exactly this.
+
+**The VM's USB controller** is xHCI (USB 3.0), although the KFLOP is a full-speed device that the USB 1.1 controller (OHCI) serves as well. In a VM every USB transfer passes through VirtualBox, and what that costs depends on the controller. Measured on one VM (a Windows host) with the KMotion tool's Test USB/Ethernet (Console screen: 100,000 words to a KFLOP and back, the way up as 12,500 separate writes):
+
+| | PC->KFLOP | KFLOP->PC | one write |
+|---|---|---|---|
+| the VM, OHCI ("USB 1.1", and "USB 2.0" = OHCI + EHCI) | 15 KBytes/sec | 187 KBytes/sec | 4.8 ms |
+| the VM, xHCI ("USB 3.0") | 81 KBytes/sec | 237 KBytes/sec | 0.9 ms |
+| a laptop without a VM (the live stick) | 564 KBytes/sec | 778 KBytes/sec | 0.13 ms |
+
+Every command to the board is such a write and a read: a jog's start and stop, an MDI command, each status read. So a VM on OHCI answers late; xHCI takes most of that away, and a VM stays slower than a PC without one. A VM made by these scripts before 15 Dec 2026, or by hand with "USB 1.1" or "USB 2.0" (there the KFLOP lands on the OHCI half), has the slow controller: `lsusb -t` in the VM shows the board under `ohci-pci` instead of `xhci_hcd`. To change it, shut the VM down, then Settings > USB > "USB 3.0 (xHCI) Controller", or on the host
+
+    VBoxManage modifyvm KMotion-LinuxCNC --usbohci off --usbehci off --usbxhci on
+
+and run the test again. A Kogna on Ethernet does not go through USB at all.
 
 Then install Debian: start the VM, "Graphical install", your language and keyboard, hostname of your choice, a user (the scripts assume you work as that user, in its home), no root password (then the user gets sudo, which the scripts need), guided partitioning on the whole disk, and in the software selection tick "Debian desktop environment" and "Xfce" (the desktop icons support Xfce and GNOME; Xfce is what the existing VM runs), plus "standard system utilities". Reboot into the desktop. `UNATTENDED=1 bash vm-create.sh ...` lets VirtualBox do the install by itself instead (user `tk`, password `kmotion`, Debian's default desktop).
 
@@ -104,6 +118,7 @@ cd ~/KMotionX && git checkout -- KMotionX/linuxcnc/configs/kmotion-minirouter/si
 - "realtime scheduling unavailable ... Falling back to POSIX non-realtime" when LinuxCNC starts: normal and harmless here.
 - A LinuxCNC that was killed leaves `/tmp/linuxcnc.lock` and HAL components behind: the next start says "LinuxCNC is still running. Restart it?" - answer Y, or `halrun -U` and remove the lock. Quit from the GUI, not with Ctrl-C in a pipeline.
 - The bridged interface shows no carrier: the VM's virtual cable is disconnected (Devices > Network), not the real one. NetworkManager made no profile for it: `nmcli connection add type ethernet ifname <IF> con-name Kogna ipv4.method auto autoconnect yes`.
+- With a KFLOP in a VM, jogs that start late and commands that take a second can come from the VM's USB 1.1 or 2.0 controller (`lsusb -t` shows the board under `ohci-pci`). "The VM's USB controller" in step 2 has the numbers and the change to USB 3.0.
 - A KFLOP on USB gets captured by the VM as soon as Windows releases it; KMotionServer numbers boards as it finds them, so untick it (Devices > USB) when the Kogna is the target.
 - The shared folder is unreadable until you are in group `vboxsf` and have logged in again.
 - KMotionServer stopped answering after a LinuxCNC session ended badly: `killall KMotionServer`; the next client respawns it.

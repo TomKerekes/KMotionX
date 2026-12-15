@@ -20,7 +20,7 @@ if [ -z "$BRIDGE" ]; then echo "host interfaces for the bridge to the Kogna (giv
 VBoxManage createvm --name "$NAME" --ostype Debian_64 --register ${VM_DIR:+--basefolder "$VM_DIR"}
 VMDIR=$(VBoxManage showvminfo "$NAME" --machinereadable | sed -n 's/^CfgFile="\(.*\)\/[^/]*"$/\1/p')
 VBoxManage modifyvm "$NAME" --memory "$RAM" --cpus "$CPUS" --vram 128 --graphicscontroller vboxsvga \
-    --usb on --usbohci on --clipboard-mode bidirectional --draganddrop bidirectional --audio-enabled off \
+    --usbxhci on --clipboard-mode bidirectional --draganddrop bidirectional --audio-enabled off \
     --nic1 nat
 if [ -n "$BRIDGE" ]; then
     # adapter 2 bridged to the interface the Kogna is on (its own cable, where it is the DHCP server, or the router's network)
@@ -42,7 +42,9 @@ if [ -n "$GAISO" ]; then
 else
     echo "note: no VBoxGuestAdditions.iso found - insert it later from the VM window: Devices > Insert Guest Additions CD Image"
 fi
-# a KFLOP on USB (FTDI 0403:6001, a full-speed device: the OHCI controller serves it) goes to the VM when it is plugged in
+# a KFLOP on USB (FTDI 0403:6001) goes to the VM when it is plugged in. The controller is xHCI (USB 3.0, in
+# VirtualBox 7's base package), not OHCI (--usb on / --usbohci on), which serves this full-speed device too but
+# took 4.8 ms for every transfer where xHCI takes 0.9 ms (INSTALL.md, "The VM's USB controller")
 # the KFLOP's own id 0403:f231, or FTDI's default 0403:6001 (an older EEPROM; also the Kogna's COM port); the
 # filter brings the board back after a flash or a power cycle, when it re-enumerates
 # Ids only - no revision, serial or strings: a filter pinned to them (what the GUI's "add filter from device"
