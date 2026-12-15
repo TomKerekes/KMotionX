@@ -1,0 +1,220 @@
+#!/usr/bin/env python3
+"""kmotion-timezone: the time zone from the PC's hardware clock (the KMotion live image).
+
+The live image starts in UTC: it cannot know where the PC is. But Windows keeps local time in
+the PC's hardware clock, so once chrony has the time from the network, the difference between
+the two is the PC's offset from UTC. This sets a time zone with that offset, and the desktop
+clock then shows what Windows shows on the same PC, without asking anyone and without a
+lookup on the internet. Started at boot by kmotion-timezone.service; it waits for chrony to
+have the time, acts once and ends.
+
+- Only a zone nobody chose is replaced: UTC (the live image's start), or the zone this program
+  set itself the last time (kept in STATE), so that a stick carried to another PC, or across a
+  daylight saving change, follows. A zone set by hand (timedatectl set-timezone, the installer
+  of a disk install) stays.
+- A hardware clock that holds UTC (a PC that only runs Linux, most VMs) tells nothing: the zone
+  stays. One that is more than 5 minutes away from every quarter hour of offset, or outside
+  -12..+14 hours, is taken for a wrong clock, not for a zone.
+- The offset says how far from UTC, not where: the zone is the first of PREFERRED with that
+  offset today (the west of the USA at -8 in winter, India at +5:30), then any zone of the
+  system's list, then Etc/GMT+N. The city may be a guess; the time it shows is not.
+- The hardware clock is only read. (chrony's rtcsync is off in the image for the same reason:
+  Windows on that PC keeps its time.)
+
+To keep UTC on a PC whose hardware clock holds local time: sudo systemctl disable --now kmotion-timezone
+
+    kmotion-timezone                 wait for the network time, then set the zone (root)
+    kmotion-timezone --dry-run       say what it would do, change nothing
+    kmotion-timezone --table         the zone for every offset, today
+"""
+import argparse
+import datetime
+import os
+import shutil
+import subprocess
+import sys
+import time
+import zoneinfo
+
+RTC = "/sys/class/rtc/rtc0/since_epoch"        # the hardware clock's reading, taken as UTC, in seconds
+STATE = "/var/lib/kmotion-timezone/zone"       # the zone this program set
+UTC_NAMES = {"Etc/UTC", "UTC", "Etc/UCT", "UCT", "Etc/Universal", "Universal", "Etc/Zulu", "Zulu"}
+TOLERANCE = 300                                # s a hardware clock may be off its quarter hour
+
+# the zone taken for an offset: the first of these that has it on the day. Where two share an
+# offset (Los Angeles in summer and Phoenix, Berlin and Lagos) the earlier one is taken
+PREFERRED = [
+    "America/Los_Angeles", "America/Denver", "America/Chicago", "America/New_York", "America/Anchorage",
+    "Pacific/Honolulu", "America/Phoenix", "America/Halifax", "America/St_Johns", "America/Mexico_City",
+    "America/Bogota", "America/Caracas", "America/Sao_Paulo", "America/Argentina/Buenos_Aires", "America/Santiago",
+    "Europe/London", "Europe/Berlin", "Europe/Athens", "Europe/Moscow", "Europe/Istanbul", "Atlantic/Azores",
+    "Africa/Lagos", "Africa/Johannesburg", "Africa/Cairo", "Africa/Nairobi",
+    "Asia/Dubai", "Asia/Tehran", "Asia/Kabul", "Asia/Karachi", "Asia/Kolkata", "Asia/Kathmandu", "Asia/Dhaka",
+    "Asia/Yangon", "Asia/Bangkok", "Asia/Shanghai", "Asia/Tokyo",
+    "Australia/Perth", "Australia/Eucla", "Australia/Darwin", "Australia/Adelaide", "Australia/Brisbane",
+    "Australia/Sydney", "Australia/Lord_Howe", "Pacific/Noumea", "Pacific/Auckland", "Pacific/Fiji", "Pacific/Chatham",
+    "Pacific/Tongatapu", "Pacific/Kiritimati", "Pacific/Pago_Pago", "Atlantic/South_Georgia", "Atlantic/Cape_Verde",
+    "Pacific/Marquesas",
+]
+
+
+def say(text):
+    print("kmotion-timezone: " + text, flush=True)
+
+
+def offset_of(zone, when):
+    """a zone's offset from UTC at a time, in seconds; None for a name the system does not have"""
+    try:
+        return int(datetime.datetime.fromtimestamp(when, zoneinfo.ZoneInfo(zone)).utcoffset().total_seconds())
+    except Exception:
+        return None
+
+
+def pick_zone(offset, when):
+    """a zone that is offset seconds ahead of UTC at the time, or None"""
+    for zone in PREFERRED:
+        if offset_of(zone, when) == offset:
+            return zone
+    for zone in sorted(zoneinfo.available_timezones()):
+        if "/" in zone and not zone.startswith(("Etc/", "posix/", "right/", "SystemV/")) and offset_of(zone, when) == offset:
+            return zone
+    if offset % 3600 == 0:
+        zone = "Etc/GMT%+d" % (-offset // 3600)        # Etc's signs are the other way round
+        if offset_of(zone, when) == offset:
+            return zone
+    return None
+
+
+def hhmm(seconds):
+    sign = "-" if seconds < 0 else "+"
+    return "%s%d:%02d" % (sign, abs(seconds) // 3600, abs(seconds) % 3600 // 60)
+
+
+def current_zone():
+    try:
+        out = subprocess.run(["timedatectl", "show", "-p", "Timezone", "--value"], capture_output=True, text=True, timeout=20).stdout.strip()
+        if out:
+            return out
+    except Exception:
+        pass
+    try:
+        target = os.path.realpath("/etc/localtime")
+        if "/zoneinfo/" in target:
+            return target.split("/zoneinfo/", 1)[1]
+    except OSError:
+        pass
+    try:
+        with open("/etc/timezone") as f:
+            return f.read().strip()
+    except OSError:
+        return ""
+
+
+def set_zone(zone):
+    try:
+        if subprocess.run(["timedatectl", "set-timezone", zone], timeout=30).returncode == 0:
+            return True
+    except Exception:
+        pass
+    # without systemd's timedated: the files it would write
+    try:
+        tmp = "/etc/localtime.kmotion"
+        if os.path.lexists(tmp):
+            os.remove(tmp)
+        os.symlink("/usr/share/zoneinfo/" + zone, tmp)
+        os.replace(tmp, "/etc/localtime")
+        with open("/etc/timezone", "w") as f:
+            f.write(zone + "\n")
+        return True
+    except OSError as e:
+        say("the zone could not be set: %s" % e)
+        return False
+
+
+def network_time(wait):
+    """True once chrony has the time from the network and the clock is within a second of it. Waits
+    for that when asked to, checking every 3 s (every 30 s after ten minutes: a PC off the network)"""
+    if not shutil.which("chronyc"):
+        say("no chronyc: without the network's time the hardware clock cannot be compared, nothing done")
+        return False
+    started = time.monotonic()
+    while True:
+        try:
+            if subprocess.run(["chronyc", "-n", "waitsync", "1", "1.0", "0", "1"], capture_output=True, timeout=20).returncode == 0:
+                return True
+        except Exception:
+            pass
+        if not wait:
+            return False
+        time.sleep(3 if time.monotonic() - started < 600 else 30)
+
+
+def decide(rtc, now, zone, own):
+    """what to do, from the hardware clock's reading (taken as UTC), the true time, the zone in
+    force and the zone this program set last (or ''). Returns (new zone or None, the reason)"""
+    if zone not in UTC_NAMES and zone != own:
+        return None, "the time zone %s was chosen by someone: it stays" % zone
+    diff = rtc - now
+    offset = int(round(diff / 900.0)) * 900
+    if abs(diff - offset) > TOLERANCE:
+        return None, "the hardware clock is %s (%.0f s) from the network's time, no zone's offset: taken for a wrong clock, the zone stays %s" % (hhmm(int(diff)), diff, zone)
+    if offset == 0:
+        return None, "the hardware clock holds UTC: it tells no zone, the zone stays %s" % zone
+    if not -12 * 3600 <= offset <= 14 * 3600:
+        return None, "the hardware clock is %s from the network's time, more than any zone: the zone stays %s" % (hhmm(offset), zone)
+    if offset_of(zone, now) == offset:
+        return None, "the hardware clock is %s from UTC, as the zone %s already is" % (hhmm(offset), zone)
+    new = pick_zone(offset, now)
+    if not new:
+        return None, "the hardware clock is %s from UTC, and the system has no zone with that offset: the zone stays %s" % (hhmm(offset), zone)
+    return new, "the hardware clock is %s from UTC: time zone %s (was %s)" % (hhmm(offset), new, zone)
+
+
+def main():
+    ap = argparse.ArgumentParser(description="the time zone from the PC's hardware clock")
+    ap.add_argument("--dry-run", action="store_true", help="say what it would do, change nothing, do not wait")
+    ap.add_argument("--table", action="store_true", help="the zone for every offset, today")
+    ap.add_argument("--rtc", default=RTC, help=argparse.SUPPRESS)        # the tests: another clock,
+    ap.add_argument("--state", default=STATE, help=argparse.SUPPRESS)    # another state file,
+    ap.add_argument("--zone", default=None, help=argparse.SUPPRESS)      # another zone in force
+    a = ap.parse_args()
+    now = time.time()
+    if a.table:
+        for offset in range(-12 * 3600, 14 * 3600 + 1, 900):
+            zone = pick_zone(offset, now)
+            if zone or offset % 3600 == 0:
+                print("%7s  %s" % (hhmm(offset), zone or "-"))
+        return 0
+    if not network_time(wait=not a.dry_run):
+        if a.dry_run and shutil.which("chronyc"):
+            say("chrony does not have the network's time yet")
+        return 0
+    try:
+        with open(a.rtc) as f:
+            rtc = int(f.read().split()[0])
+    except (OSError, ValueError, IndexError) as e:
+        say("no hardware clock to read (%s): nothing done" % e)
+        return 0
+    now = time.time()
+    zone = a.zone if a.zone is not None else current_zone()
+    try:
+        with open(a.state) as f:
+            own = f.read().strip()
+    except OSError:
+        own = ""
+    new, why = decide(rtc, now, zone, own)
+    say(why)
+    if new and not a.dry_run:
+        if not set_zone(new):
+            return 1
+        try:
+            os.makedirs(os.path.dirname(a.state), exist_ok=True)
+            with open(a.state, "w") as f:
+                f.write(new + "\n")
+        except OSError as e:
+            say("the zone is set, but %s could not be written (%s): the next start will leave the zone alone" % (a.state, e))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

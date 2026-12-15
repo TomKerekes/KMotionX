@@ -266,6 +266,19 @@ if [ $IMAGE = 1 ]; then
         run sudo sysctl -q -p /etc/sysctl.d/90-kmotion-live.conf
         run sudo systemctl start kmotion-persistence-commit.service
     fi
+
+    step "the live stick: the time zone from the PC's hardware clock"
+    # the image starts in UTC, wherever the PC is. Windows keeps local time in the PC's hardware
+    # clock: once chrony has the network's time, live/kmotion-timezone takes the zone from the
+    # difference, and the desktop clock shows what Windows shows on that PC
+    run sudo install -m 755 "$live/kmotion-timezone" /usr/local/sbin/kmotion-timezone
+    run sudo install -m 644 "$live/kmotion-timezone.service" /etc/systemd/system/kmotion-timezone.service
+    run sudo systemctl enable kmotion-timezone.service
+    if [ $LIVE_SESSION = 1 ]; then
+        run sudo systemctl daemon-reload
+        run sudo systemctl restart kmotion-timezone.service
+        command -v chronyc >/dev/null || note "this stick has no chrony (an image before 20261213), so the zone stays UTC: the later images have it"
+    fi
 fi
 
 step "the Kogna's network"

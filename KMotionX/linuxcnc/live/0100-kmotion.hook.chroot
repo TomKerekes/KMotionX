@@ -65,6 +65,8 @@ echo "==== kmotion hook: the clock from the network, the PC's hardware clock lef
 # ran 8 hours behind and apt refused Debian's package lists as "not valid yet".
 # rtcsync (the kernel copies the time into the hardware clock every 11 minutes) is turned off: it
 # would write UTC there, and Windows on that PC would then show the wrong time.
+# (The time zone: kmotion-timezone, installed by install-vm.sh above, reads that hardware clock
+# once chrony has the time - local time kept there by Windows gives the zone.)
 if [ -f /etc/chrony/chrony.conf ]; then
     for f in /etc/chrony/chrony.conf /etc/chrony/conf.d/*.conf; do
         if [ -f "$f" ]; then

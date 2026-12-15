@@ -46,6 +46,24 @@ Realtek RTL8821CE lost Wi-Fi after a while (`mac power on failed` in dmesg) unti
 image yet: after the next build, `chronyc tracking` should show a source and
 `cat /sys/module/rtw88_core/parameters/disable_lps_deep` Y on such a card.
 
+The time zone (found on the 20261213 stick: with chrony the clock was right, but shown in UTC, 8
+hours ahead of the PC's own clock in California - the live image starts in UTC, it cannot know
+where the PC is). `kmotion-timezone`, started at boot by `kmotion-timezone.service` (both installed
+by install-vm.sh's live-stick step, so "Pull KMotionX" and "Re-install LinuxCNC" bring them to a
+stick that keeps its changes), waits until chrony has the network's time and compares it with the
+PC's hardware clock: Windows keeps local time there, so the difference is the PC's offset from UTC.
+It sets a zone with that offset (-8:00 in winter: America/Los_Angeles; +5:30: Asia/Kolkata; the
+list is in the script, `kmotion-timezone --table` prints it) and the desktop clock shows what
+Windows shows on that PC, with no question and no lookup on the internet. The city may be a guess,
+the time is not. It replaces only UTC or the zone it set itself last time (kept in
+`/var/lib/kmotion-timezone/zone`), so a stick carried to another PC follows and a zone set by hand
+(`sudo timedatectl set-timezone ...`, a disk install's installer) stays. A hardware clock that
+holds UTC (a Linux-only PC, most VMs) tells nothing and the zone stays UTC; one that is more than 5
+minutes off every quarter hour is taken for a wrong clock. The hardware clock is only read.
+`journalctl -u kmotion-timezone` says what it found. To keep UTC:
+`sudo systemctl disable --now kmotion-timezone`. Tested with made-up clock readings only, not yet
+on a booted stick.
+
 **Publishing**: the build leaves `kmotion-linuxcnc-<date>.iso` and `.iso.sha256` on the shared
 folder; both go to https://dynomotion.com/Software/LinuxCNC/ (LIVE-USB.md names that address). The
 ISO is over 4 GB: the web server must serve files that large (and should support resumed downloads).

@@ -1,0 +1,13 @@
+[Unit]
+Description=Live image: the time zone from the PC's hardware clock, once the network has given the time
+# chrony gives the time; the program waits for it (a PC off the network: it goes on waiting, asleep)
+After=chrony.service dbus.service
+Wants=chrony.service
+
+[Service]
+# not oneshot: the wait for the network must not hold up the start of the desktop
+Type=simple
+ExecStart=/usr/local/sbin/kmotion-timezone
+
+[Install]
+WantedBy=multi-user.target
