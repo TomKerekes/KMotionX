@@ -5,11 +5,21 @@ it. VirtualBox's shared clipboard brings a Windows screenshot into the guest as 
 nothing else; GTK programs take that, the browser-based ones do not.
 
 Runs in the X session (started by ~/.config/autostart/clipboard-png.desktop, which
-install-desktop-icons.sh puts there). On every clipboard change: if image/bmp is offered and
-image/png is not, the image is read and the clipboard taken over with an image/png form only.
-Only PNG: offering a bitmap as well made VirtualBox take the contents back to the host and hand
-them down again as a bitmap, round after round, until the PNG form was lost. The Windows side
-keeps its own bitmap, and GTK programs paste PNG too."""
+install-desktop-icons.sh puts there). When a bitmap without PNG comes onto the clipboard, it waits
+for the first key press or mouse click in this desktop, then reads the image and takes the
+clipboard over with an image/png form only.
+
+Why it waits: taking the clipboard over makes VirtualBox (7.0.10) hand the new contents back to
+Windows. It knows no PNG, so it hands over nothing and the Windows clipboard is emptied: a Print
+Screen would no longer paste in Windows. Keys and clicks reach this desktop only while the VM
+window is in use, so a screenshot taken in Windows still pastes in Windows until the VM is used.
+Moving the mouse across the VM window, or the wheel, does not count.
+
+Why PNG only: offering a bitmap as well made VirtualBox take the contents back to the host and hand
+them down again as a bitmap, round after round, until the PNG form was lost. GTK programs paste
+PNG too.
+
+Without python3-xlib or the X Input extension it converts at once, as it used to."""
 import signal
 import sys
 
@@ -18,13 +28,18 @@ gi.require_version("Gtk", "3.0")
 gi.require_version("Gdk", "3.0")
 from gi.repository import Gtk, Gdk, GdkPixbuf, GLib   # noqa: E402
 
+
+def log(text):
+    print(f"clipboard-png: {text}", flush=True)
+
+
 class Republisher:
-    """Owns the clipboard with an image/png form only. Offering a bitmap too made VirtualBox take the
-    contents back to the host and hand them down again as a bitmap, over and over; PNG alone it
-    leaves be, and Windows keeps its own bitmap. GTK programs paste PNG as well."""
+    """Owns the clipboard with an image/png form only, once a waiting bitmap has been converted."""
     def __init__(self):
         self.cb = Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD)
         self.png = b""
+        self.waiting = False          # a bitmap without PNG is on the clipboard, not yet converted
+        self.wait_for_input = False   # set once the key and click watcher runs
         self.owner = Gtk.Invisible()
         self.owner.realize()
         Gtk.selection_add_target(self.owner, Gdk.SELECTION_CLIPBOARD, Gdk.Atom.intern("image/png", False), 0)
@@ -32,14 +47,29 @@ class Republisher:
         self.cb.connect("owner-change", self.on_change)
         GLib.idle_add(self.on_change, self.cb, None)   # what is on the clipboard already
 
-    def on_change(self, cb, event):
-        ok, targets = cb.wait_for_targets()
+    def bitmap_only(self):
+        ok, targets = self.cb.wait_for_targets()
         if not ok:
-            return
+            return False
         names = [str(t) for t in targets]
-        if "image/bmp" not in names or "image/png" in names:
-            return                # no bitmap, or PNG offered already (our own contents included)
-        pixbuf = cb.wait_for_image()
+        return "image/bmp" in names and "image/png" not in names   # PNG offered already: our own contents too
+
+    def on_change(self, cb, event):
+        self.waiting = self.bitmap_only()
+        if self.waiting and not self.wait_for_input:
+            self.convert()
+        return False
+
+    def on_input(self):
+        """A key press or click in this desktop: the VM is in use, so a waiting bitmap is converted now."""
+        if self.waiting:
+            self.waiting = False
+            if self.bitmap_only():     # still on the clipboard
+                self.convert()
+
+    def convert(self):
+        self.waiting = False
+        pixbuf = self.cb.wait_for_image()
         if pixbuf is None:
             return
         ok, png = pixbuf.save_to_bufferv("png", [], [])
@@ -47,17 +77,59 @@ class Republisher:
             return
         self.png = bytes(png)
         if Gtk.selection_owner_set(self.owner, Gdk.SELECTION_CLIPBOARD, Gdk.CURRENT_TIME):
-            print(f"clipboard-png: {pixbuf.get_width()}x{pixbuf.get_height()} bitmap offered as PNG", flush=True)
+            log(f"{pixbuf.get_width()}x{pixbuf.get_height()} bitmap offered as PNG")
 
     def on_get(self, widget, selection, info, time):
         selection.set(Gdk.Atom.intern("image/png", False), 8, self.png)
+
+
+def watch_input(callback):
+    """Calls callback() on every key press and on every click of buttons 1-3 (not the wheel) anywhere
+    in this X display, through raw X Input 2 events. Returns the Xlib display, which must be kept."""
+    from Xlib import display as xdisplay
+    from Xlib.ext import xinput
+    d = xdisplay.Display()
+    if not d.has_extension("XInputExtension"):
+        raise RuntimeError("no X Input extension")
+    d.xinput_query_version()      # announces X Input 2 to the server; raw events need it
+    d.screen().root.xinput_select_events([(xinput.AllMasterDevices,
+                                           xinput.RawKeyPressMask | xinput.RawButtonPressMask)])
+    d.flush()
+
+    def readable(fd, condition):
+        try:
+            seen = False
+            while d.pending_events():
+                ev = d.next_event()
+                evtype = getattr(ev, "evtype", None)   # X Input 2 events are X generic events (type 35)
+                if ev.type != 35 or evtype is None:
+                    continue
+                if evtype == xinput.RawKeyPress:
+                    seen = True
+                elif evtype == xinput.RawButtonPress:
+                    # python-xlib leaves a raw event unparsed: deviceid (2 bytes), time (4), then the
+                    # button number (4), in this client's byte order
+                    if int.from_bytes(bytes(ev.data[6:10]), sys.byteorder) in (1, 2, 3):
+                        seen = True
+            if seen:
+                callback()
+        except Exception as e:
+            log(f"input watcher: {e}")
+        return True
+    GLib.io_add_watch(d.fileno(), GLib.IO_IN, readable)
+    return d
 
 
 def main():
     if not Gdk.Display.get_default():
         print("clipboard-png: no display", file=sys.stderr)
         return 1
-    Republisher()
+    rep = Republisher()
+    try:
+        rep.xinput = watch_input(rep.on_input)
+        rep.wait_for_input = True
+    except Exception as e:
+        log(f"converts at once ({e})")
     signal.signal(signal.SIGINT, signal.SIG_DFL)
     signal.signal(signal.SIGTERM, lambda *_: Gtk.main_quit())
     Gtk.main()
